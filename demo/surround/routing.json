@@ -1,0 +1,331 @@
+{
+ "two": {
+  "FL": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     0,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "FR": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     1,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "C": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": []
+  },
+  "LFE": {
+   "hp": null,
+   "lp": 80.0,
+   "sends": [
+    [
+     0,
+     -6.0,
+     false
+    ],
+    [
+     1,
+     -6.0,
+     false
+    ]
+   ]
+  },
+  "RL": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": []
+  },
+  "RR": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": []
+  },
+  "SL": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": []
+  },
+  "SR": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": []
+  }
+ },
+ "seven": {
+  "FL": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     0,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "FR": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     1,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "C": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     2,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "LFE": {
+   "hp": null,
+   "lp": 80.0,
+   "sends": [
+    [
+     3,
+     10.0,
+     false
+    ],
+    [
+     0,
+     -16.9,
+     false
+    ],
+    [
+     1,
+     -16.9,
+     false
+    ],
+    [
+     2,
+     -16.9,
+     false
+    ],
+    [
+     4,
+     -16.9,
+     false
+    ],
+    [
+     5,
+     -16.9,
+     false
+    ],
+    [
+     6,
+     -16.9,
+     false
+    ],
+    [
+     7,
+     -16.9,
+     false
+    ]
+   ]
+  },
+  "RL": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     4,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "RR": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     5,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "SL": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     6,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "SR": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     7,
+     0.0,
+     false
+    ]
+   ]
+  }
+ },
+ "matrix": {
+  "FL": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     0,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "FR": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     1,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "C": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     2,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "LFE": {
+   "hp": null,
+   "lp": 80.0,
+   "sends": [
+    [
+     3,
+     10.0,
+     false
+    ],
+    [
+     0,
+     -14.0,
+     false
+    ],
+    [
+     1,
+     -14.0,
+     false
+    ],
+    [
+     2,
+     -14.0,
+     false
+    ],
+    [
+     4,
+     -14.0,
+     false
+    ],
+    [
+     5,
+     -14.0,
+     false
+    ]
+   ]
+  },
+  "RL": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     4,
+     -6.0,
+     false
+    ],
+    [
+     5,
+     -6.0,
+     true
+    ]
+   ]
+  },
+  "RR": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     5,
+     -6.0,
+     false
+    ],
+    [
+     4,
+     -6.0,
+     true
+    ]
+   ]
+  },
+  "SL": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     4,
+     0.0,
+     false
+    ]
+   ]
+  },
+  "SR": {
+   "hp": 80.0,
+   "lp": null,
+   "sends": [
+    [
+     5,
+     0.0,
+     false
+    ]
+   ]
+  }
+ },
+ "angles": {
+  "FL": -30,
+  "FR": 30,
+  "C": 0,
+  "SL": -90,
+  "SR": 90,
+  "RL": -150,
+  "RR": 150,
+  "BL": -150,
+  "BR": 150,
+  "SBL": -150,
+  "SBR": 150,
+  "BC": 180
+ }
+}

@@ -1,0 +1,34 @@
+devices:
+  samplerate: 48000
+  chunksize: 4096
+  enable_rate_adjust: true
+  capture:
+    type: CoreAudio
+    device: BlackHole 2ch
+    channels: 2
+    format: F32
+  playback:
+    type: CoreAudio
+    device: 2x4 HD
+    channels: 2
+    format: F32
+filters:
+  volume:
+    type: Gain
+    parameters:
+      gain: 0.0
+      scale: dB
+      inverted: false
+      mute: false
+mixers: {}
+pipeline:
+- type: Filter
+  channels:
+  - 0
+  names:
+  - volume
+- type: Filter
+  channels:
+  - 1
+  names:
+  - volume

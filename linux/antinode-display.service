@@ -1,0 +1,58 @@
+# Antinode's on-appliance display: the Touch Display 2, landscape, straight onto DRM/KMS.
+#
+# display-setup.sh builds the binary and installs this for you, substituting the real user and
+# paths. To install by hand:
+#   ./linux/display-setup.sh
+#   sudo systemctl enable --now antinode-display
+#
+# ⚠️ **Never `cp` this template over a live appliance's unit.** The installed copy carries
+# machine-specific substitutions this one does not, and doing exactly that once replaced a working
+# `--capture hw:Loopback,1,1` with a placeholder and took playback down. To add a directive to a
+# live unit, use a drop-in in /etc/systemd/system/antinode-display.service.d/.
+
+[Unit]
+Description=Antinode display (the appliance's own screen)
+# It is a CLIENT of antinode-remote's HTTP API and reconnects on its own, so this is a preference
+# and not a requirement: the screen coming up before the service does is a second of "not playing"
+# rather than a failure.
+Wants=antinode-remote.service
+After=antinode-remote.service systemd-user-sessions.service
+
+[Service]
+Type=simple
+User=pi
+# 127.0.0.1: the panel talks to the service on this same machine and must never depend on the
+# network being up. --rotate says which way the panel is bolted; run `antinode-display --probe` to
+# see what the panel reports before changing it.
+ExecStart=/home/pi/.corrector/bin/antinode-display --host 127.0.0.1 --port 8080 --rotate 90 --state /home/pi/.corrector/display.json
+
+# Cores 0 and 1. Cores 2 and 3 are `isolcpus` and belong to the audio path; a screen may not
+# touch them, ever. The value comes from the install path rather than from a taskset somebody
+# typed, so it survives a reboot -- see linux/cpu-plan.conf.
+EnvironmentFile=-/etc/antinode/cpu-plan.conf
+CPUAffinity=0-1
+
+# SCHED_OTHER and a POSITIVE nice: the display yields to everything. A dropped frame is invisible
+# and a dropped sample is not, and this process shares its cores with spdif-decode (16.7% of a core
+# since boot, measured) and with every mmc and xhci interrupt on the board.
+Nice=5
+IOSchedulingClass=idle
+
+# It needs the DRM device, the input devices and the backlight. Not root: the backlight is made
+# writable by 99-antinode-backlight.rules, and `video`/`input`/`render` cover the rest.
+SupplementaryGroups=video input render
+
+Restart=always
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=5
+
+# Its counters go to the journal, which is pinned to RAM by linux/journald-antinode.conf. That
+# drop-in is load-bearing: /var/log/journal EXISTS on this machine, so the default Storage=auto
+# silently means *persistent*, and every line this service writes would become an SD-card write on
+# a box whose average write parks the device for 37 ms.
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

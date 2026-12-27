@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(./linux/pi-deploy.sh:*)",
+      "Bash(.venv/bin/python -m pytest:*)",
+      "Bash(.venv/bin/python run_tests.py:*)",
+      "Bash(.venv/bin/python scripts/callgraph.py:*)",
+      "Bash(.venv/bin/python scripts/config-diff.py:*)",
+      "Bash(.venv/bin/python scripts/gen-map.py)",
+      "Bash(.venv/bin/python scripts/prove-chain.py:*)",
+      "Bash(.venv/bin/python scripts/undefined-names.py:*)",
+      "Bash(ANTINODE_PI_USER=sulka ./linux/pi-deploy.sh:*)",
+      "Bash(ANTINODE_PI_USER=sulka bash linux/pi-deploy.sh:*)",
+      "Bash(bash linux/pi-deploy.sh:*)",
+      "Bash(curl -s --max-time 10 http://antinode.local:8080/agent/:*)",
+      "Bash(curl -s http://antinode.local:8080/agent/:*)",
+      "Bash(git blame:*)",
+      "Bash(git branch:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git status:*)",
+      "Bash(linux/pi-deploy.sh:*)",
+      "Bash(python -m pytest:*)",
+      "Bash(ssh sulka@antinode.local aplay -l)",
+      "Bash(ssh sulka@antinode.local arecord -l)",
+      "Bash(ssh sulka@antinode.local cat /proc/asound/:*)",
+      "Bash(ssh sulka@antinode.local cat /proc/diskstats)",
+      "Bash(ssh sulka@antinode.local cat ~/.corrector/:*)",
+      "Bash(ssh sulka@antinode.local curl -s http://localhost:8080/agent/:*)",
+      "Bash(ssh sulka@antinode.local findmnt:*)",
+      "Bash(ssh sulka@antinode.local journalctl:*)",
+      "Bash(ssh sulka@antinode.local systemctl is-active:*)",
+      "Bash(ssh sulka@antinode.local systemctl status:*)",
+      "Bash(uv run python -m pytest:*)",
+      "Bash(uv run python run_tests.py:*)",
+      "Read"
+    ],
+    "ask": [
+      "Bash(curl -X POST:*)",
+      "Bash(git push:*)",
+      "Bash(rsync:*)",
+      "Bash(scp:*)",
+      "Bash(ssh sulka@antinode.local reboot:*)",
+      "Bash(ssh sulka@antinode.local sudo:*)",
+      "Bash(ssh sulka@antinode.local systemctl restart:*)",
+      "Bash(ssh sulka@antinode.local systemctl stop:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/change-contract.py\"",
+            "timeout": 10,
+            "statusMessage": "Checking the change contract..."
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/deploy-gate.py\"",
+            "timeout": 10,
+            "statusMessage": "Checking the chain proof..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/claim-check.py\"",
+            "timeout": 15,
+            "statusMessage": "Checking the closing claim..."
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/todo-guard.py\"",
+            "timeout": 15,
+            "statusMessage": "Checking docs/agent-todo.md..."
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/suite-reminder.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/install-path-reminder.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

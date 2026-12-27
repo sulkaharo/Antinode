@@ -1,0 +1,68 @@
+# --- Web UI ---
+ui/node_modules/
+ui/*.tsbuildinfo
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# --- OS / editor ---
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# --- CamillaDSP engine binary (download per-platform; GPLv3, not redistributed here) ---
+/camilladsp
+/camilladsp.exe
+
+# --- Generated correction artifacts & runtime state ---
+/filters/
+*.npz
+*.wav
+live.yml
+
+# --- App / measurement data (machine- and room-specific) ---
+corrector.ini
+imgui.ini
+# hello_imgui window-layout state: per machine, was tracked by mistake
+Antinode.ini
+/data/
+/profiles/
+/measurements/
+
+# Keep example/passthrough configs that document the chain
+!passthrough.yml
+!passthrough_speakers.yml
+
+# --- Docs assets are tracked ---
+!docs/**/*.svg
+!docs/**/*.png
+
+.venv/
+# --- Generated launchers: they embed the absolute path of THIS checkout ---
+Antinode.cmd
+Antinode.command
+antinode.desktop
+Antinode.app/
+Antinode.lnk
+# Root only: the icon install.py generates here is throwaway. windows/antinode.ico is a
+# committed build input for the frozen exe, so that the build needs no Pillow.
+/antinode.ico
+
+# The Stop hook's escape hatch is local and must not travel
+.claude/todo-hold
+
+# --- agent configuration ---
+# `.claude/hooks/*` is committed, so the file that WIRES them has to be too -- otherwise a fresh
+# clone gets scripts nothing invokes, and `tests/test_agent_commands.py` fails on CI looking for a
+# file that only exists on one laptop. Negated explicitly because a global gitignore of
+# `settings.json` (aimed at editors) was catching it, and a repo rule beats core.excludesFile.
+!.claude/settings.json

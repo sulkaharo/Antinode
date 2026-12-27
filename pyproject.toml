@@ -1,0 +1,77 @@
+[project]
+name = "corrector"
+version = "0.1.0"
+description = "DIY mixed-phase room correction: measure with a UMIK-1, generate CamillaDSP FIR profiles"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+keywords = ["room-correction", "dsp", "camilladsp", "audio", "fir", "acoustics"]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "soundfile>=0.12",
+    "pyyaml>=6.0",
+    "websocket-client>=1.6",   # controls CamillaDSP over its websocket
+]
+
+[project.optional-dependencies]
+# Real playback/capture (the machine wired to the audio interface + mic).
+hw = ["sounddevice>=0.4"]
+# Native desktop app (Studio Web UI via pywebview + legacy Dear ImGui fallback).
+gui = ["pywebview>=5.0", "imgui-bundle>=1.5"]
+# Legacy webview GUI + static plot rendering.
+web = ["matplotlib>=3.7", "pywebview>=5.0"]
+# Zwicker loudness (ISO 532-1) and sharpness. Apache-2.0, so compatible with ours -- a
+# dependency rather than vendored code, which keeps the licence and attribution theirs.
+# psychoacoustics.zwicker_loudness() returns None when it is absent.
+psycho = ["mosqito>=1.0"]
+# Home Assistant discovery over MQTT. EPL-2.0/EDL-1.0 and a dependency rather than vendored code,
+# so the licence stays theirs -- the same argument as mosqito above. Absent, `homeassistant.Bridge`
+# reports "not installed" and the appliance is unaffected: this is a dashboard, not a signal path.
+ha = ["paho-mqtt>=2.0"]
+# Build-only: freezing the Windows .exe (windows/Antinode.spec). Never needed to run the app,
+# and PyInstaller cannot cross-compile, so this is only ever installed on Windows or when
+# validating the spec locally.
+build = ["pyinstaller>=6.0"]
+# The test runner. Not optional in practice -- run_tests.py and CI both need it -- but it is an
+# extra rather than a hard dependency so that installing the app does not drag pytest onto an
+# appliance. Both CI jobs sync it; see run_tests.py for why the suite cannot run without it.
+# `pytest-xdist` is not optional tooling here: the suite is ~1340 tests of mostly independent DSP
+# and the wall time is what decides whether it gets run during a change or after one. Four workers
+# take it from ~70 s to ~20 s on the reference laptop.
+dev = ["pytest>=8", "pytest-xdist>=3"]
+
+[project.scripts]
+corrector = "corrector.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+# The repo root for cross-test helper imports (`from tests.test_design import make_room`) and
+# src/ for the package itself -- the src layout makes those two different directories. Without
+# this, a bare `pytest` works only when invoked as `python -m pytest` from the root, because that
+# form happens to put the cwd on sys.path.
+pythonpath = [".", "src"]
+testpaths = ["tests"]
+# `slow` is an inner-loop convenience and nothing else: `run_tests.py -m "not slow"` skips the
+# eleven tests that account for half the wall clock (measured with --durations=0; the worst is
+# test_discover's successful-search test at 11.5 s on its own). Marked per TEST rather than per
+# file, because those eleven sit among fast neighbours and exiling whole files would put working
+# guards out of the loop for the sake of one slow test. The full run is what CI runs and what a
+# commit needs -- the suite went unwatched for three weeks precisely because something faster was
+# reporting success.
+markers = ["slow: takes over 1.5 s; excluded by -m 'not slow' for a quick loop, never for a commit"]
+
+[tool.setuptools]
+# src layout: the package lives in src/corrector, so the root holds only entry points,
+# per-platform runners and docs. The editable install points at src/, which is why
+# `python -m corrector.cli` keeps working from anywhere and the macOS .app never needs
+# rebuilding for a source change.
+package-dir = { "" = "src" }
+packages = ["corrector"]
+include-package-data = true
+
+[tool.setuptools.package-data]
+corrector = ["data/*.json", "assets/**/*"]

@@ -1,0 +1,33 @@
+[Unit]
+# Real-time conditions for the audio path, applied at boot and persisted here rather than typed
+# into an ssh session -- which is where CPU pinning lived once, and which died at the next reboot.
+#
+# Two settings, both measured problems rather than folklore:
+#
+#   THE GOVERNOR. `ondemand` changes CPU frequency in response to load, and each transition stalls
+#   the core for hundreds of microseconds. On a buffer sized in single-digit milliseconds that is a
+#   meaningful fraction, and it lands unpredictably -- exactly the shape of a fault that looks
+#   random. `performance` costs power and idle heat, which an appliance that is already driving a
+#   DAC continuously can afford.
+#
+#   USB AUTOSUSPEND. The optical front end is a USB device streaming continuously. Autosuspend has
+#   no business on it, and a wake-up from it is a gap of the kind spdif-out's ring exists to
+#   absorb. Turned off for every USB device rather than by vendor id: this appliance's USB is the
+#   audio input and a keyboard.
+#
+# NOT here, because it belongs in the kernel command line and needs a reboot: isolcpus, irqaffinity
+# and threadirqs. `pi-setup.sh` writes those.
+Description=Antinode real-time conditions (CPU governor, USB autosuspend)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# `|| true` throughout: a board without a governor, or without autosuspend, is not a failure. This
+# unit must never be the reason the appliance does not finish booting.
+ExecStart=/bin/sh -c 'for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -w "$g" ] && echo performance > "$g" || true; done'
+ExecStart=/bin/sh -c 'for a in /sys/bus/usb/devices/*/power/control; do [ -w "$a" ] && echo on > "$a" || true; done'
+ExecStart=/bin/sh -c 'echo "antinode-rt: governor=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)"'
+
+[Install]
+WantedBy=multi-user.target

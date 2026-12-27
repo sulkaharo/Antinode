@@ -1,0 +1,111 @@
+# Antinode TOSLINK optical input -- the TV, as a program source on the bus.
+#
+# It runs `antinode-spdif`, which chains: RP1 PIO capture of GPIO12 -> biphase-mark decode ->
+# ffmpeg's IEC 61937 demuxer and AC-3 decoder -> spdif-out, which writes plughw:Loopback2,0,1 with
+# an ASRC between the TV's clock and the Pi's. From that cable onwards the optical input is
+# indistinguishable from AirPlay, and the arbiter and feeder decide when it reaches the bus.
+#
+# toslink-setup.sh installs this and substitutes the real user. User=pi below is a PLACEHOLDER --
+# never `cp` this file onto a live appliance, which is how a working tee unit once got replaced by
+# its own template and took playback down.
+#
+# NOT ordered after anything but sound.target. Every stage blocks harmlessly until the one before it
+# produces bytes, and the gate at the top of the script exits cleanly when the TV is dark.
+
+[Unit]
+Description=Antinode TOSLINK optical input (S/PDIF -> Loopback2 cable 1)
+After=sound.target
+Wants=sound.target
+# **This belongs in [Unit], not [Service].** systemd parses StartLimit* here and SILENTLY IGNORES it
+# in [Service] -- "Unknown key 'StartLimitIntervalSec' in section [Service], ignoring", which only
+# appears in the journal at start time and says nothing about the consequence. Put in the wrong
+# section it left the default in force (burst 5 in 10 s), which for this service means "the TV was
+# off for a minute, so never come back until someone notices". Found on a reboot with NRestarts
+# already at 6; it had survived only because RestartSec=10 happens to space restarts exactly at the
+# limit boundary. Luck, not design.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=pi
+# Group membership is what makes this work without privileges, and systemd REPLACES the user's
+# login groups with exactly this list -- it does not add to them. So every device the chain opens
+# needs its group named here:
+#   gpio      /dev/pio0, for the GPIO12 front end
+#   audio     the ALSA devices
+#   dialout   /dev/ttyACM0, for the USB front end
+# Omitting dialout fails in a way worth recognising: the front end cannot open the port, the probe
+# downstream sees no bytes, and the script reports "no framing" -- which reads as "the TV is off"
+# rather than "the service cannot see the device". Testing with `sudo -u` will NOT reproduce it,
+# because that picks up the full login group list.
+SupplementaryGroups=gpio audio dialout
+# The declared-layout hint (docs/agent-todo.md F14). `spdif-ac3` writes the AC-3 stream's OWN
+# channel count here so the supervisor stops inferring the layout from channel levels. It is
+# cleared on both edges deliberately: the hint means "a decoder is running right now and this is
+# what it declared", so a stale file from a stopped pipeline must never outlive it and tell the
+# routing that a 5.1 programme is still playing. /dev/shm is tmpfs, so this costs no SD write.
+ExecStartPre=-/bin/rm -f /dev/shm/antinode-toslink-layout
+ExecStopPost=-/bin/rm -f /dev/shm/antinode-toslink-layout
+ExecStart=/usr/local/bin/antinode-spdif
+
+# A TV that is switched off has no light on the fibre, the gate finds no framing and the script
+# exits 1. That is the normal idle state of this service, not a fault, so restart unconditionally
+# and slowly: ten seconds is a cheap poll (one 64 KB capture) and it means the input is live within
+# ten seconds of the TV waking. `always` rather than `on-failure` because a format change tears the
+# whole pipe down through ffmpeg's re-probe, and that exits 0.
+Restart=always
+RestartSec=10
+# The restart limit that makes the above safe is StartLimitIntervalSec=0, and it lives in [Unit]
+# above -- see the note there for why putting it here does nothing at all.
+
+# Deliberately NOT SCHED_FIFO, and deliberately not pinned to the audio cores. Unlike the tee, this
+# chain is CPU-bound rather than a copy loop: spdif-decode walks 50 million samples a second looking
+# for edges. Cores 2 and 3 are isolcpus'd for the tee and the engine, and putting a CPU-bound
+# decoder there would take the correction engine's headroom to buy latency this path does not need
+# -- it already carries ~230 ms end to end, dominated by buffering it cannot give up. A nice level
+# is the honest setting until somebody measures a case for more.
+# SUPERSEDED 2026-09-19, and kept because it still governs any board where the FIFO request below
+# is refused. Nice values do not apply to real-time scheduling, so on this appliance it is dead.
+#
+# The reasoning above was also written when this path "already carries ~230 ms end to end,
+# dominated by buffering it cannot give up". That premise is gone: the buffering came down to 97 ms
+# on 2026-09-19, and at that size the writer's wake-up latency is no longer slack.
+Nice=-5
+
+# REAL TIME, because the ALSA ring this writes into is far smaller than its built-in 30 ms and the
+# writer has to wake inside it. Measured: at 12000 us the SCHED_OTHER writer produced 427 dropouts
+# and 581 xruns in ten seconds.
+#
+# That 12000 figure was taken at CONFIG_HZ=250, where 12000 us is a 144-frame period -- 3 ms, less
+# than one 4 ms tick -- so the writer could not be woken inside it whatever its priority. At
+# CONFIG_HZ=1000 the same setting is clean. The scheduling policy was never the thing that made
+# 12000 fail; the tick was. Both are needed now, for different reasons.
+#
+# It does NOT fix the input-gap tail, and that is worth stating because it was the reason this was
+# tried first: the 20-50 ms bucket in spdif-out's histogram is the AC-3 BLOCK CADENCE, not
+# scheduling -- 235 of the 312 blocks that arrive in ten seconds -- and the distribution was
+# byte-identical before and after. It buys the wake-up, nothing else.
+#
+# Priority 10 sits below the engine's 25 and the tee's 20 deliberately: this stage feeds them, and
+# a feeder that preempts its own consumer starves the thing it is filling.
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=10
+
+# NEITHER `--target-ms` NOR `--buffer-us` is set here, and that is the point. Both are owned by
+# antinode-spdif.sh's own defaults, where the measurements that chose them are written down next to
+# them.
+#
+# This file used to set `Environment=ANTINODE_TOSLINK_BUFFER_US=16000` directly below a comment
+# explaining that target-ms is deliberately NOT set here for exactly that reason. The result was a
+# second owner that silently won: the script's default was lowered to 12000 on the evidence of a
+# 150 s run, the installer put it in place, and the appliance went on running 16000 because the
+# unit's environment overrode it. Nothing reported a conflict -- the wrong value simply persisted.
+#
+# The old comment also still said the target default was 52. It had been 34, then 28, for some
+# time. A second copy of a number drifts, which is the whole argument.
+
+KillSignal=SIGTERM
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

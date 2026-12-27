@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Room-Correction Algorithm — Antinode</title>
+  <meta name="description" content="Detailed technical documentation of Antinode's mixed-phase, perceptually regularised room-correction algorithm: modal decay control, spatial LF mode nulling, 0 ms fixed-pole parallel inversion, and multichannel phase coherence." />
+  <style>
+    :root {
+      --bg: #0c0d0f;
+      --panel: #14161a;
+      --panel-2: #0f1114;
+      --border: #23262d;
+      --border-hi: #343841;
+      --text: #eceae4;
+      --muted: #a1a5ae;
+      --dim: #666a73;
+      --brass: #d4a359;
+      --brass-hi: #e6bc78;
+      --blue: #7aa2d4;
+      --green: #4ade80;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--brass-hi); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre, .mono {
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+    code {
+      font-size: 0.9em;
+      color: var(--brass-hi);
+      background: rgba(255, 255, 255, 0.04);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(17, 19, 22, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 24px;
+      height: 58px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--text);
+      text-decoration: none;
+    }
+    .brand img { height: 26px; width: auto; }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover, .nav-links a.active { color: var(--brass-hi); text-decoration: none; }
+
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 36px 24px 84px;
+    }
+    .hero {
+      background: linear-gradient(180deg, #17191e 0%, #111317 100%);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 34px 32px;
+      margin-bottom: 28px;
+    }
+    .hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 4px;
+      background: rgba(212, 163, 89, 0.1);
+      border: 1px solid rgba(212, 163, 89, 0.35);
+      color: var(--brass-hi);
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: clamp(26px, 3.6vw, 36px);
+      line-height: 1.18;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      font-size: 15px;
+      color: var(--muted);
+      max-width: 780px;
+      margin: 0 0 22px;
+    }
+    .pillars {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+    }
+    .pillar {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .pillar-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--brass);
+      margin-bottom: 6px;
+    }
+    .pillar p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .toc {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 10px;
+      margin-bottom: 32px;
+    }
+    .toc a {
+      display: block;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 13px 15px;
+      color: var(--text);
+      transition: border-color 0.15s;
+    }
+    .toc a:hover { border-color: var(--brass); text-decoration: none; }
+    .toc-num { font-size: 11px; color: var(--brass); font-weight: 600; }
+    .toc-title { font-size: 13px; font-weight: 600; margin: 4px 0 3px; }
+    .toc-sub { font-size: 11.5px; color: var(--dim); line-height: 1.4; }
+
+    .stage {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px 28px;
+      margin-bottom: 24px;
+      scroll-margin-top: 76px;
+    }
+    .stage-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .stage-head h2 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .stage-pill {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: rgba(212, 163, 89, 0.12);
+      border: 1px solid rgba(212, 163, 89, 0.35);
+      color: var(--brass-hi);
+      letter-spacing: 0.1em;
+    }
+    .mod {
+      font-size: 12px;
+      color: var(--blue);
+      background: rgba(122, 162, 212, 0.08);
+      border: 1px solid rgba(122, 162, 212, 0.22);
+      padding: 3px 9px;
+      border-radius: 5px;
+    }
+    .stage > p {
+      color: var(--muted);
+      font-size: 14px;
+      margin: 0 0 18px;
+    }
+    .cards-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 14px;
+    }
+    .cards-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .subcard {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 18px;
+    }
+    .subcard.accent { border-color: rgba(212, 163, 89, 0.45); }
+    .subcard h3 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .subcard p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .tag-green {
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(74, 222, 128, 0.1);
+      border: 1px solid rgba(74, 222, 128, 0.3);
+      color: var(--green);
+      white-space: nowrap;
+    }
+    .tag-muted {
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: #1a1d23;
+      border: 1px solid var(--border-hi);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .formula {
+      margin: 14px 0 0;
+      padding: 12px 16px;
+      background: #090a0c;
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--brass);
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--text);
+      overflow-x: auto;
+    }
+    pre.diagram {
+      background: #090a0c;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px 20px;
+      overflow-x: auto;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #d7d5ce;
+      margin: 0 0 28px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      margin-top: 10px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--brass);
+      background: var(--panel-2);
+    }
+    td { color: var(--muted); }
+    td strong { color: var(--text); }
+    .refs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .ref-chip {
+      font-size: 11.5px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    footer {
+      margin-top: 48px;
+      padding-top: 22px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--dim);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <nav class="nav">
+      <a class="brand" href="index.html">
+        <img src="antinode-logo.svg" alt="Antinode" />
+      </a>
+      <div class="nav-links">
+        <a href="index.html">Overview</a>
+        <a class="active" href="algorithm.html">Algorithm</a>
+        <a href="https://github.com/sulkaharo/Antinode/blob/main/docs/user-guide.md">User Guide</a>
+        <a href="https://github.com/sulkaharo/Antinode/blob/main/docs/hardware.md">Hardware</a>
+        <a href="https://github.com/sulkaharo/Antinode">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div class="hero">
+      <div class="hero-top">
+        <span class="badge mono">DSP Technical Documentation</span>
+        <span class="mono" style="font-size:12px; color:var(--dim);">CamillaDSP Runtime · 0 ms Filter Latency Default</span>
+      </div>
+      <h1>The Antinode Room-Correction Algorithm</h1>
+      <p class="lead">
+        Antinode is a <strong>mixed-phase, perceptually regularised room-correction pipeline</strong>
+        designed to run continuously at ultra-low latency (down to <code>0 ms</code> filter latency
+        in fixed-pole parallel mode) inside
+        <a href="https://github.com/HEnquist/camilladsp">CamillaDSP</a>. Rather than treating room
+        acoustics as a single steady-state EQ curve, it separates four distinct physical problems
+        and solves each with the right signal-processing tool.
+      </p>
+      <div class="pillars">
+        <div class="pillar">
+          <div class="pillar-title mono">1 · Modal Ringing</div>
+          <p>Shortens slow time-domain decay at room resonances via common-pole CAP biquads (<code>modal.py</code>).</p>
+        </div>
+        <div class="pillar">
+          <div class="pillar-title mono">2 · Spatial Modes</div>
+          <p>Drives multiple LF sources orthogonally to room-mode coupling vectors (<code>modenull.py</code>).</p>
+        </div>
+        <div class="pillar">
+          <div class="pillar-title mono">3 · Perceptual Inversion</div>
+          <p>Kirkeby regularisation, roex boost caps, peak-vs-dip IRLS, 1/f² excursion limit, and direct-sound preservation.</p>
+        </div>
+        <div class="pillar">
+          <div class="pillar-title mono">4 · Coherence &amp; Imaging</div>
+          <p>L/R pair matching, L–C–R ERB matching, unit-magnitude ITD &amp; crossover all-pass, and Terhardt loudness.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="toc">
+      <a href="#stage-1">
+        <div class="toc-num mono">STAGE 01</div>
+        <div class="toc-title">Measurement &amp; Analysis</div>
+        <div class="toc-sub">FDW, spatial coherence, SNR, T60 &amp; ERB smoothing</div>
+      </a>
+      <a href="#stage-2">
+        <div class="toc-num mono">STAGE 02</div>
+        <div class="toc-title">Modal Decay Control</div>
+        <div class="toc-sub">Pooled AR poles, Fazenda T20 threshold, CAP biquads</div>
+      </a>
+      <a href="#stage-3">
+        <div class="toc-num mono">STAGE 03</div>
+        <div class="toc-title">Spatial LF Control</div>
+        <div class="toc-sub">Orthogonal multi-source driving &amp; placement advice</div>
+      </a>
+      <a href="#stage-4">
+        <div class="toc-num mono">STAGE 04</div>
+        <div class="toc-title">Perceptual Inversion</div>
+        <div class="toc-sub">0 ms Fixed-Pole Parallel vs Mixed-Phase FIR</div>
+      </a>
+      <a href="#stage-5">
+        <div class="toc-num mono">STAGE 05</div>
+        <div class="toc-title">Multichannel Coherence</div>
+        <div class="toc-sub">L/R &amp; L–C–R matching, ITD &amp; XO phase, loudness</div>
+      </a>
+    </div>
+
+    <pre class="diagram mono">Multi-position log-sweep impulse responses (per speaker + 90° mic calibration)
+   │
+   ├─► 01 · Analysis (analyze.py)
+   │        • Frequency-dependent windowing (FDW)
+   │        • Power-averaged magnitude + inter-seat variance std_db(f)
+   │        • Complex cross-seat coherence γ²(f) + measurement SNR
+   │        • Physics-derived smoothing: Δf = 2.2 / T60 below Schroeder, ERB above
+   │
+   ├─► 02 · Common-Pole Modal Decay Control (modal.py)
+   │        • Pooled multi-position AR pole estimation (20–220 Hz)
+   │        • Measured T20 decay vs Fazenda (2015) perceptual decay threshold
+   │        • Minimum-phase pole-radius reduction biquad cascade (CAP) + no_boost_mask
+   │
+   ├─► 03 · Mode-Classified LF Control (modenull.py)  [when ≥2 LF sources &amp; ≥3 seats]
+   │        • Identifies source-to-mode coupling vectors
+   │        • Drives sources orthogonally to un-damped modes everywhere in the room
+   │
+   ├─► 04 · Per-Channel Inversion (parallel.py or design.py)
+   │        • Fixed-pole parallel bank (0 ms latency, default) OR 16,384-tap FIR
+   │        • Exact uniform-grid minimum phase + unity-biased Kirkeby regularisation
+   │        • Normalised asymmetric roex boost cap + Bücklein peak-vs-dip IRLS
+   │        • 1-octave tilt anchor + convex 1/f² LF excursion penalty
+   │        • ~6 ms direct-sound preservation above ~1 kHz + bounded excess-phase
+   │
+   └─► 05 · Multichannel Coherence &amp; Output (design.py, export.py, loudness.py)
+            • Symmetric L/R and surround pair matching + L–C–R ERB matching (&gt;80 Hz)
+            • Unit-magnitude 2-biquad causal all-pass ITD alignment (100–800 Hz, ≤2 ms)
+            • Subwoofer-to-mains LR4 crossover phase alignment ([0.5·fc, 2·fc], ≤2 ms)
+            • Inter-channel trims, arrival delays, crossovers, Terhardt dynamic loudness</pre>
+
+    <!-- STAGE 1 -->
+    <section id="stage-1" class="stage">
+      <div class="stage-head">
+        <h2><span class="stage-pill mono">STAGE 01</span> Measurement Analysis &amp; Physics-Derived Smoothing</h2>
+        <span class="mod mono">src/corrector/analyze.py</span>
+      </div>
+      <p>
+        Every speaker is measured with logarithmic sine sweeps across multiple listening positions
+        (5 seats recommended), compensated with the microphone's 90° calibration file, and
+        deconvolved into clean impulse responses before any filter design begins.
+      </p>
+      <div class="cards-3">
+        <div class="subcard">
+          <h3>Frequency-Dependent Windowing (FDW)</h3>
+          <p>Long analysis windows at low frequencies preserve sharp modal resolution, while progressively shorter windows at high frequencies reject late room reflections and measurement noise.</p>
+        </div>
+        <div class="subcard">
+          <h3>Spatial Statistics &amp; Coherence</h3>
+          <p>Across seats, Antinode computes power-averaged magnitude, inter-seat standard deviation <code>std_db(f)</code>, and complex cross-seat coherence <code>γ²(f)</code>. Narrow cancellations that shift from seat to seat exhibit high variance and low coherence.</p>
+        </div>
+        <div class="subcard">
+          <h3>Schroeder T60 → ERB Smoothing</h3>
+          <p>Below the Schroeder frequency, smoothing bandwidth follows the analytical modal bandwidth (Schroeder 1954), preserving true room modes without peak-counting heuristics. Above Schroeder it transitions smoothly to auditory ERB smoothing.</p>
+        </div>
+      </div>
+      <div class="formula mono">Δf_modal = 2.2 / T60   (f &lt; f_Schroeder)   ──►   ERB(f) = 24.7 · (4.37 · f/1000 + 1)   (f ≥ f_Schroeder)</div>
+    </section>
+
+    <!-- STAGE 2 -->
+    <section id="stage-2" class="stage">
+      <div class="stage-head">
+        <h2><span class="stage-pill mono">STAGE 02</span> Common-Pole Modal Decay Control (CAP)</h2>
+        <span class="mod mono">src/corrector/modal.py</span>
+      </div>
+      <p>
+        Flattening a bass peak in steady-state magnitude does not by itself guarantee short decay if
+        the room's resonant pole remains close to the unit circle — the bass note continues to ring
+        after the signal stops. Stage 2 explicitly targets the time-domain decay tail.
+      </p>
+      <div class="cards-3">
+        <div class="subcard">
+          <h3>Pooled AR Pole Estimation</h3>
+          <p>Impulse responses across channels and seats are downsampled and analysed with pooled autoregressive (AR) estimation over <code>20–220 Hz</code> to find poles shared by the room geometry rather than a single loudspeaker driver.</p>
+        </div>
+        <div class="subcard">
+          <h3>Fazenda (2015) Decay Threshold</h3>
+          <p>Each mode's measured <code>T20</code> decay time is compared against a frequency-dependent audibility threshold based on Fazenda, Stephenson &amp; Goldberg (<em>JASA</em> 137(3), 2015) — stricter in upper bass (100–220 Hz) where ringing is most audible, more permissive in deep bass.</p>
+        </div>
+        <div class="subcard">
+          <h3>Minimum-Phase CAP Biquads</h3>
+          <p>Ringing modes above threshold receive a minimum-phase second-order section whose zeros cancel the room's high-Q pole and whose replacement poles sit further inside the unit circle. Handled frequencies are flagged in <code>no_boost_mask</code> so downstream EQ never boosts back into a damped mode.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- STAGE 3 -->
+    <section id="stage-3" class="stage">
+      <div class="stage-head">
+        <h2><span class="stage-pill mono">STAGE 03</span> Mode-Classified Low-Frequency Control</h2>
+        <span class="mod mono">src/corrector/modenull.py</span>
+      </div>
+      <p>
+        Active whenever the room has at least <strong>2 low-frequency sources</strong> (e.g., mains
+        + subwoofer or dual subwoofers) and <strong>≥3 measured seat positions</strong>.
+      </p>
+      <div class="cards-2">
+        <div class="subcard">
+          <h3>Orthogonal Source Driving</h3>
+          <p>A room mode's relative coupling across loudspeakers is a physical property of speaker placement, independent of microphone location. <code>modenull.py</code> identifies that coupling vector and drives the sources orthogonally to it below the crossover — preventing the mode from being excited <strong>everywhere in the room</strong> rather than overfitting only the measured seats.</p>
+        </div>
+        <div class="subcard">
+          <h3>Placement Diagnostics Over Hopeless Boost</h3>
+          <p>When a given speaker geometry physically cannot cancel a mode, Antinode refuses to chase it with destructive gain and instead reports concrete placement guidance in the Room Diagnosis view.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- STAGE 4 -->
+    <section id="stage-4" class="stage">
+      <div class="stage-head">
+        <h2><span class="stage-pill mono">STAGE 04</span> Per-Channel Inversion &amp; Perceptual Regularisation</h2>
+        <span class="mod mono">parallel.py · design.py</span>
+      </div>
+
+      <div class="cards-2" style="margin-bottom:18px;">
+        <div class="subcard accent">
+          <h3>Fixed-Pole Parallel Bank <span class="tag-green mono">0 ms latency · default</span></h3>
+          <p>Following the Bank / Kautz fixed-pole parallel lineage, logarithmically spaced complex poles are placed on the auditory ERB scale and numerator weights are solved via convex least squares. Delivers full magnitude, modal, and causal phase correction with zero filter delay for movie/TV lip sync.</p>
+        </div>
+        <div class="subcard">
+          <h3>Minimum / Mixed-Phase FIR <span class="tag-muted mono">16,384 taps · ~22 ms</span></h3>
+          <p>Partitioned-convolution FIR filter at 48 kHz using the exact same regularised Kirkeby inversion, excursion ceiling, and audibility-gated FDW excess-phase stage. Ideal for dedicated music profiles where latency is unconstrained.</p>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width:28%;">Mechanism</th>
+            <th style="width:20%;">Implementation</th>
+            <th>Acoustic &amp; Psychoacoustic Purpose</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>1. Uniform-Grid Minimum Phase</strong></td>
+            <td><code>_min_phase_spectrum</code></td>
+            <td>Interpolates target and measured magnitudes onto a dense uniform linear <code>rfft</code> grid <code>[0, fs/2]</code> before cepstral folding, eliminating log-grid warping error in the causal phase target.</td>
+          </tr>
+          <tr>
+            <td><strong>2. Unity-Biased Kirkeby Regularisation</strong></td>
+            <td><code>parallel.py</code> / <code>design.py</code></td>
+            <td>Pulls the filter smoothly toward <code>0 dB</code> where inter-seat variance <code>std_db</code> is high, cross-seat coherence <code>γ²(f)</code> is low, or SNR is poor — refusing to waste headroom on un-fillable spatial nulls.</td>
+          </tr>
+          <tr>
+            <td><strong>3. Normalised Asymmetric Roex Cap</strong></td>
+            <td><code>_roex_boost_cap</code></td>
+            <td>Applies a Patterson / Moore–Glasberg rounded-exponential auditory filter to positive boost demand only (normalised to prevent target tilt bias), ensuring narrow dips inside one auditory filter are never over-boosted.</td>
+          </tr>
+          <tr>
+            <td><strong>4. Asymmetric Peak-vs-Dip IRLS</strong></td>
+            <td><code>peak_weight = 1.6</code></td>
+            <td>Following Bücklein (1981) — resonant peaks are more audible than narrow dips of equal depth — iteratively reweighted least squares weights positive deviations harder than dips while respecting <code>max_boost_db</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>5. Broadband 1-Octave Tilt Anchor</strong></td>
+            <td><code>_tilt_matrix</code> (<code>0.35</code>)</td>
+            <td>A 16-band 1-octave energy anchor preserves overall perceived tonal balance across the full spectrum even when narrowband regularisation backs off around localized room cancellations.</td>
+          </tr>
+          <tr>
+            <td><strong>6. Convex 1/f² LF Excursion Penalty</strong></td>
+            <td><code>lf_effort = 0.25</code></td>
+            <td>Penalises low-frequency boost quadratically with <code>1/f²</code> (proportional to cone displacement) and enforces <code>excursion_ceiling_db</code> so small woofers and amplifiers are never over-driven.</td>
+          </tr>
+          <tr>
+            <td><strong>7. Direct-Sound Preservation (&gt;1 kHz)</strong></td>
+            <td><code>directfield.py</code> (~6 ms)</td>
+            <td>Uses the gated direct-arrival magnitude (~6 ms) above 800–2000 Hz while keeping the 1-octave steady-state tilt anchored to the target — correcting genuine speaker resonances without inverting room comb reflections into the first arrival.</td>
+          </tr>
+          <tr>
+            <td><strong>8. Bounded Excess-Phase Correction</strong></td>
+            <td><code>par_phase</code> / FDW</td>
+            <td>Applies a controlled, audibility-gated fraction of invertible excess-phase correction to tighten group delay without introducing pre-ringing.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- STAGE 5 -->
+    <section id="stage-5" class="stage">
+      <div class="stage-head">
+        <h2><span class="stage-pill mono">STAGE 05</span> Multichannel Coherence, Imaging &amp; Loudness</h2>
+        <span class="mod mono">design.py · export.py · loudness.py</span>
+      </div>
+      <div class="cards-2">
+        <div class="subcard">
+          <h3>Symmetric Pair Matching (<code>match_channel_pair</code>)</h3>
+          <p>Corrects inter-channel level differences between <code>FL/FR</code> (and surround pairs <code>RL/RR</code>, <code>SL/SR</code>) more tightly than absolute flatness, because interaural level differences are audible from ~0.5–1 dB while a shared curve reads as tonal balance.</p>
+        </div>
+        <div class="subcard">
+          <h3>L–C–R Front-Stage Matching (<code>match_channel_group</code>)</h3>
+          <p>Matches the Center channel to the front L/R mean above <code>80 Hz</code> in the ERB domain (0 ms latency) so panned dialogue and effects stay timbrally seamless across the front stage. Subwoofer/LFE channels are strictly excluded.</p>
+        </div>
+        <div class="subcard">
+          <h3>ITD-Band All-Pass Phase Alignment (<code>align_interaural_phase</code>)</h3>
+          <p>Fits a strictly unit-magnitude 2-biquad causal all-pass filter across <code>100–800 Hz</code> (capped at ≤ 2 ms group delay) to reduce interaural phase error between <code>FL</code> and <code>FR</code> without altering magnitude response.</p>
+        </div>
+        <div class="subcard">
+          <h3>Subwoofer Crossover Phase Alignment (<code>align_crossover_phase</code>)</h3>
+          <p>Fits a strictly unit-magnitude 2-biquad causal all-pass filter on the subwoofer across <code>[0.5·fc, 2·fc]</code> (≤ 2 ms) to maximise energy-weighted coherent summation <code>|H_mains(f) + H_sub(f)·A(f)|</code> through the 4th-order Linkwitz–Riley crossover.</p>
+        </div>
+      </div>
+      <div class="subcard" style="margin-top:14px;">
+        <h3>Dynamic Loudness Compensation (<code>loudness.py</code>)</h3>
+        <p>Uses Terhardt's (1979) closed-form hearing threshold approximation combined with a smooth parametric loudness-growth exponent to apply playback-level-dependent loudness compensation as master volume is lowered.</p>
+      </div>
+    </section>
+
+    <!-- OPEN LITERATURE -->
+    <section class="stage">
+      <div class="stage-head">
+        <h2><span class="stage-pill mono" style="color:var(--green); border-color:rgba(74,222,128,0.35); background:rgba(74,222,128,0.1);">OPEN LITERATURE</span> Freedom to Operate &amp; References</h2>
+        <span class="mod mono">tests/test_patent_constraints.py</span>
+      </div>
+      <p>
+        All algorithms in Antinode are derived strictly from published academic acoustics and
+        signal-processing literature, avoiding patented commercial formulations and proprietary
+        standard tables. Automated tests continuously enforce these boundaries on every commit.
+      </p>
+      <div class="refs mono">
+        <span class="ref-chip">Schroeder (1954) — Modal Bandwidth Δf = 2.2 / T60</span>
+        <span class="ref-chip">Terhardt (1979) — Hearing Threshold Approximation</span>
+        <span class="ref-chip">Bücklein (1981) — Peak vs Dip Audibility</span>
+        <span class="ref-chip">Patterson / Moore–Glasberg — Roex ERB Filter</span>
+        <span class="ref-chip">Bank / Kautz — Fixed-Pole Parallel Filter Bank</span>
+        <span class="ref-chip">Fazenda, Stephenson &amp; Goldberg (JASA 2015) — Modal Decay Threshold</span>
+      </div>
+      <p style="margin-top:16px; margin-bottom:0; font-size:13px;">
+        Markdown source:
+        <a href="https://github.com/sulkaharo/Antinode/blob/main/docs/algorithm.md">docs/algorithm.md</a>
+      </p>
+    </section>
+
+    <footer>
+      <span>Antinode — Mixed-Phase Room Correction</span>
+      <span><a href="index.html">← Back to Overview</a> · <a href="https://github.com/sulkaharo/Antinode">GitHub Repository</a></span>
+    </footer>
+  </main>
+</body>
+</html>

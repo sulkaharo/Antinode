@@ -1,0 +1,314 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Antinode</title>
+<style>
+ :root{--bg:#0E1012;--panel:#1E2226;--border:#2C3238;--accent:#33C7BC;--warn:#E7A94A;
+  --danger:#E5544B;--text:#E4E8EA;--muted:#7E888F}
+ *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+ body{margin:0 auto;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif;padding:16px;max-width:560px}
+ h1{font-size:18px;letter-spacing:.2em;font-weight:800;margin:8px 0 4px}
+ .sub{color:var(--muted);font-size:13px;margin-bottom:18px}
+ .lab{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:18px 0 8px}
+ select{width:100%;padding:14px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:10px;font-size:16px}
+ .transport{display:flex;gap:10px;margin-top:18px}
+ .transport button{flex:1;padding:18px 0;border-radius:12px;border:1px solid var(--border);background:var(--panel);color:var(--text);font-size:15px;font-weight:600}
+ .transport button.act{background:var(--accent);color:#0E1012;border-color:var(--accent)}
+ .transport button.stop.act{background:var(--danger);border-color:var(--danger);color:#fff}
+ .row{display:flex;align-items:center;gap:10px}
+ .row input[type=range]{flex:1;accent-color:var(--accent)}
+ .mute{padding:10px 14px;border-radius:10px;border:1px solid var(--border);background:var(--panel);color:var(--text);font-size:14px}
+ .mute.on{background:var(--danger);border-color:var(--danger);color:#fff}
+ .card{margin-top:16px;padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--panel)}
+ .now{font-size:17px;font-weight:600}
+ .why{color:var(--muted);font-size:13px;margin-top:4px}
+ .srcs{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+ .chip{font-size:12px;padding:4px 9px;border-radius:20px;border:1px solid var(--border);color:var(--muted)}
+ .chip.live{border-color:var(--accent);color:var(--accent)}
+ .dot{width:12px;height:12px;border-radius:50%;background:var(--muted);flex:0 0 auto}
+ .meter{height:8px;background:#121517;border:1px solid var(--border);border-radius:4px;margin-top:8px;overflow:hidden}
+ .meter>div{height:100%;background:var(--accent);width:0%}
+ .err{color:var(--danger);font-size:13px;margin-top:8px}
+ .mode{font-size:26px;font-weight:600;letter-spacing:.5px;color:var(--ok, #7ddc7d)}
+.mode.narrow{color:var(--warn, #e8b23a)}
+.modewhy{color:var(--muted);font-size:13px;margin-left:10px;line-height:1.3}
+.warn{color:var(--warn);font-size:13px;margin-top:8px}
+ .chip.heard{background:var(--accent);color:#0E1012;border-color:var(--accent)}
+ details.card summary{cursor:pointer;color:var(--muted);font-size:13px}
+ details.card label{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:14px}
+ details.card .wrow{display:flex;align-items:center;gap:10px;margin-top:8px}
+ details.card .wrow span{width:40px;font-variant-numeric:tabular-nums}
+ details.card .wrow select{padding:8px;font-size:14px}
+ canvas{width:100%;height:180px;display:block;margin-top:6px;background:#121517;border:1px solid var(--border);border-radius:8px}
+</style></head><body>
+<h1>ANTINODE</h1><div class="sub">remote</div>
+
+<div class="card">
+  <div class="row"><span class="dot" id="dot"></span><span class="now" id="now">—</span></div>
+  <div class="why" id="why"></div>
+  <div class="srcs" id="srcs"></div>
+</div>
+
+<div class="lab">Correction profile</div>
+<select id="prof" onchange="play(this.value)"></select>
+<!-- The SELECTION above is the owner's; the width rule and the optical input's low-latency rule
+     may run something else without changing it, and a profile that changed by itself reads as a
+     bug unless the page says which rule chose it. -->
+<div class="why" id="profwhy"></div>
+
+<div class="transport">
+ <button id="bCorr" onclick="corrected()">Corrected</button>
+ <button id="bPass" onclick="pass()">Passthrough</button>
+ <button id="bStop" class="stop" onclick="stop()">Stop</button>
+</div>
+
+<!-- WHICH LAYOUT is playing. The routing follows the programme, so a 5.1 setup plays a stereo
+     album as 2.1 with the rears deliberately silent -- and a silent rear has to be
+     distinguishable from a broken one without going and reading a log. -->
+<div class="lab">Playing as</div>
+<div class="row"><span class="mode" id="mode">-</span><span class="modewhy" id="modewhy"></span></div>
+
+<div class="lab">Volume</div>
+<div class="row">
+  <button class="mute" id="bMute" onclick="mute()">Mute</button>
+  <input type="range" id="vol" min="-60" max="0" value="-20" oninput="vol(this.value)">
+  <span style="color:var(--muted);font-size:13px;width:62px;text-align:right" id="voll">-20 dB</span>
+</div>
+
+<!-- Set by EAR, from the seat. The pink-noise match judges level at one mic position, which is
+     a poor judge for surrounds: rears sit far closer to the listener than the fronts, so matching
+     them there measured correct and sounded absent. "net" is what the engine applies, the
+     measurement's trim included, so the number being fought is never hidden. -->
+<style>
+#trims .row{gap:8px;align-items:center}
+#trims .tn{flex:1;font-size:14px}
+#trims .tv{width:44px;text-align:right;font-variant-numeric:tabular-nums}
+#trims .tnet{width:78px;text-align:right;color:var(--muted);font-size:12px;
+             font-variant-numeric:tabular-nums}
+#trims .tb{min-width:38px;padding:6px 0;font-size:16px}
+</style>
+<div class="lab">Speaker levels</div>
+<div id="trims"></div>
+
+<div class="lab">Live spectrum</div>
+<canvas id="spec" width="560" height="180"></canvas>
+<!-- Drawn from the bus. In analog direct the engine holds the ADC, so this is the TV's optical
+     copy -- not what the room is hearing -- and the page says so. -->
+<div class="why" id="specwhy"></div>
+<div class="meter"><div id="lvl"></div></div>
+<div class="err" id="err"></div>
+<div class="warn" id="warn"></div>
+
+<!-- Appliance modes, stored in mode.json on the appliance. Read when opened; written ONLY by a
+     change event, never by a refresh. -->
+<details class="card" id="modes" ontoggle="if(this.open) loadModes()">
+ <summary>Input and profile rules</summary>
+ <label><input type="checkbox" id="analog" onchange="setMode({analog_direct:this.checked})">
+  Analog direct: play the HDMI extractor on the analog inputs (lowest latency; AirPlay, Bluetooth and UPnP are not heard)</label>
+ <div class="why" style="margin-top:14px">Profile per programme width (blank = the selected profile)</div>
+ <div id="widths"></div>
+ <div class="err" id="moderr"></div>
+</details>
+
+<script>
+const $=id=>document.getElementById(id);
+// Rendered once and then only UPDATED, so a row cannot be rebuilt under a thumb mid-press.
+let trimRows={};
+function drawTrims(rows){
+ const box=$('trims');
+ rows.forEach(r=>{
+  let el=trimRows[r.out];
+  if(!el){
+   el=document.createElement('div'); el.className='row';
+   el.innerHTML='<span class="tn"></span>'
+     +'<button class="tb" data-d="-0.5">&minus;</button>'
+     +'<span class="tv"></span>'
+     +'<button class="tb" data-d="0.5">+</button>'
+     +'<span class="tnet"></span>';
+   el.querySelectorAll('.tb').forEach(b=>b.onclick=()=>trim(r.out, parseFloat(b.dataset.d)));
+   box.appendChild(el); trimRows[r.out]=el;
+  }
+  el.querySelector('.tn').textContent=r.name;
+  // The USER's own offset is what the buttons move; `net` is what the engine ends up applying.
+  el.querySelector('.tv').textContent=(r.user>0?'+':'')+r.user.toFixed(1);
+  el.querySelector('.tnet').textContent=(r.net>0?'+':'')+r.net.toFixed(1)+' dB net';
+  el.dataset.user=r.user;
+ });
+}
+async function trim(out,d){
+ const el=trimRows[out]; if(!el) return;
+ const want=Math.round((parseFloat(el.dataset.user)+d)*10)/10;
+ el.dataset.user=want;                                   // optimistic, so a press feels instant
+ el.querySelector('.tv').textContent=(want>0?'+':'')+want.toFixed(1);
+ const r=await j('/api/trim','POST',{out:out,gain_db:want});
+ if(r.error) $('err').textContent=r.error;
+}
+let sel=null, muted=false, lastVol=-20;
+async function j(u,m,b){const r=await fetch(u,{method:m||'GET',headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):null});return r.json()}
+
+async function refresh(){
+ let s; try{ s=await j('/api/state'); }catch(e){ $('err').textContent='no connection'; return; }
+ if(s.trims) drawTrims(s.trims);
+ const box=$('prof');
+ if(box.children.length!==s.profiles.length+1){
+   box.innerHTML='';
+   const ph=document.createElement('option'); ph.text='- pick a profile -'; ph.value=''; box.add(ph);
+   s.profiles.forEach(p=>{const e=document.createElement('option'); e.text=p; e.value=p; box.add(e)});
+ }
+ // The appliance owns this. `sel` is only an optimistic echo of a click we just made, so
+ // the picker does not flicker back for the one refresh before the server agrees.
+ const want = sel || s.profile || '';
+ if(want && box.value!==want) box.value=want;
+ if(sel && s.profile===sel) sel=null;
+ $('profwhy').textContent = (s.running==='corrected' && s.running_profile && s.running_profile!==s.profile)
+   ? 'running '+s.running_profile+(s.running_why? ' - '+s.running_why : '') : '';
+ $('bCorr').classList.toggle('act', s.running==='corrected');
+ $('bCorr').disabled = !box.value;
+ $('bPass').classList.toggle('act', s.running==='passthrough');
+ $('bStop').classList.toggle('act', !s.running);
+ $('dot').style.background = s.running==='corrected'?'var(--accent)':s.running==='passthrough'?'var(--warn)':'var(--muted)';
+ $('err').textContent = s.error||'';
+ $('warn').textContent = (s.path_problems&&s.path_problems.length)? s.path_problems[0] : '';
+ if(s.volume!=null && !muted){ $('vol').value=s.volume; $('voll').textContent=(+s.volume).toFixed(0)+' dB'; lastVol=s.volume; }
+ const pg = s.programme||{};
+ if(pg.playing){
+   $('mode').textContent = pg.playing;
+   $('mode').className = 'mode' + (pg.narrowed? ' narrow':'');
+   $('modewhy').textContent = pg.narrowed
+     ? 'source is '+pg.name+' - routing is '+pg.full+', so the unused speakers are silent'
+     : 'source is '+pg.name;
+ } else { $('mode').textContent = s.running? '-' : 'stopped'; $('modewhy').textContent=''; }
+ const pk = s.level!=null? s.level : -100;
+ $('lvl').style.width = Math.max(0, Math.min(100, (pk+60)/60*100))+'%';
+ try{
+   const q=await j('/agent/sources');
+   // `playing` is what the ENGINE is on; `bus` is the arbiter's pick, which is not what is heard
+   // in analog direct. A chip is marked playing only when it is heard, and merely live otherwise.
+   $('now').textContent = q.playing || (s.running? 'no source' : 'stopped');
+   $('why').textContent = q.why||'';
+   $('specwhy').textContent = q.spectrum? 'showing '+q.spectrum : '';
+   $('srcs').innerHTML='';
+   (q.sources||[]).forEach(x=>{const c=document.createElement('span');
+     c.className='chip'+(x.heard&&x.active?' heard':x.active?' live':'');
+     c.textContent=x.name+(x.heard? (x.active?' - playing':' - silent') : x.active?' - live':'');
+     $('srcs').appendChild(c)});
+ }catch(e){}
+}
+function drawModes(m){
+ $('analog').checked=!!m.analog_direct;
+ $('analog').disabled=!m.analog_device;
+ const box=$('widths'); box.innerHTML='';
+ (m.widths||[]).forEach(w=>{
+  const row=document.createElement('div'); row.className='wrow';
+  const lab=document.createElement('span'); lab.textContent=w; row.appendChild(lab);
+  const sl=document.createElement('select');
+  ['',...(m.profiles||[])].forEach(p=>{const o=document.createElement('option'); o.value=p; o.text=p||'-'; sl.add(o)});
+  sl.value=(m.width_profiles||{})[w]||'';
+  sl.onchange=()=>setMode({width_profiles:{[w]:sl.value}});
+  row.appendChild(sl); box.appendChild(row);
+ });
+}
+async function loadModes(){ try{ drawModes(await j('/api/mode')); $('moderr').textContent=''; }catch(e){ $('moderr').textContent='could not read the modes'; } }
+async function setMode(b){
+ const r=await j('/api/mode','POST',b);
+ if(r.error){ $('moderr').textContent=r.error; return loadModes(); }
+ $('moderr').textContent=''; drawModes(r); refresh();
+}
+async function play(p){ if(!p) return; sel=p; await j('/api/play','POST',{profile:p}); refresh(); }
+// Re-engage the picked correction. The dropdown alone could not do this: re-choosing the
+// value that is already selected fires no change event, so after Stop or Passthrough there was
+// no way back to Corrected from this page at all.
+async function corrected(){ const p=$('prof').value; if(!p) return; await play(p); }
+async function pass(){ await j('/api/passthrough','POST',{}); refresh(); }
+async function stop(){ await j('/api/stop','POST',{}); refresh(); }
+async function vol(v){ muted=false; $('bMute').classList.remove('on'); lastVol=+v;
+  $('voll').textContent=(+v).toFixed(0)+' dB'; await j('/api/volume','POST',{db:+v}); }
+async function mute(){ muted=!muted; $('bMute').classList.toggle('on',muted);
+  await j('/api/volume','POST',{db: muted? -120 : lastVol}); }
+
+// Live spectrum. /agent/live is newline-delimited JSON: the first frame carries the log
+// frequency grid, every frame after it carries 480 bands of base64 float32.
+const cv=$('spec'), cx=cv.getContext('2d'); let grid=null;
+function f32(b64){const s=atob(b64),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return new Float32Array(a.buffer)}
+// The wire values are RELATIVE dB: monitor._norm subtracts the 200-2000 Hz median, so midband
+// sits at 0 and real programme runs well ABOVE it -- a measured frame peaked at +38. The old
+// mapping was (db+90)/90, i.e. 0 dB at the very top of the canvas, so every band at or above
+// the midband median was flattened against the ceiling. Centre 0 dB instead and keep headroom
+// on both sides.
+const DB_TOP=24, DB_BOT=-48;
+const PAD_L=34, PAD_B=16, PAD_T=6, PAD_R=6;      // room for the labels, inside the canvas
+const F_TICKS=[[20,'20'],[50,'50'],[100,'100'],[200,'200'],[500,'500'],
+               [1000,'1k'],[2000,'2k'],[5000,'5k'],[10000,'10k'],[20000,'20k']];
+
+function plotBox(){ return {x:PAD_L, y:PAD_T, w:cv.width-PAD_L-PAD_R, h:cv.height-PAD_T-PAD_B}; }
+function yOf(db,b){ return b.y + b.h * (1 - (Math.max(DB_BOT,Math.min(DB_TOP,db))-DB_BOT)/(DB_TOP-DB_BOT)); }
+
+// The x position of a frequency, via the grid the first frame carried. The trace is drawn at
+// one point per band and the grid is log-spaced, so band INDEX is already the log axis --
+// the labels just have to find the band nearest each decade tick.
+function xOfFreq(f,b){
+ if(!grid||!grid.length) return null;
+ if(f<grid[0]||f>grid[grid.length-1]) return null;
+ let lo=0; for(let i=1;i<grid.length;i++){ if(grid[i]<=f) lo=i; else break; }
+ const hi=Math.min(lo+1,grid.length-1);
+ const t=(hi>lo)? (Math.log(f)-Math.log(grid[lo]))/(Math.log(grid[hi])-Math.log(grid[lo])) : 0;
+ return b.x + b.w * (lo+t)/(grid.length-1);
+}
+
+function axes(b){
+ cx.font='10px system-ui'; cx.lineWidth=1;
+ for(let db=DB_TOP;db>=DB_BOT;db-=12){
+   const y=yOf(db,b);
+   cx.strokeStyle = db===0? '#2B3236' : '#1C2124';
+   cx.beginPath(); cx.moveTo(b.x,y); cx.lineTo(b.x+b.w,y); cx.stroke();
+   cx.fillStyle='#7E888F'; cx.textAlign='right'; cx.textBaseline='middle';
+   cx.fillText((db>0?'+':'')+db, b.x-5, y);
+ }
+ cx.textAlign='center'; cx.textBaseline='top';
+ F_TICKS.forEach(([f,lab])=>{
+   const x=xOfFreq(f,b); if(x==null) return;
+   cx.strokeStyle='#1C2124'; cx.beginPath(); cx.moveTo(x,b.y); cx.lineTo(x,b.y+b.h); cx.stroke();
+   cx.fillStyle='#7E888F'; cx.fillText(lab, x, b.y+b.h+3);
+ });
+ cx.fillStyle='#7E888F'; cx.textAlign='left'; cx.textBaseline='top';
+ cx.fillText('dB', 4, 2);
+ cx.fillStyle='#5A6368'; cx.textAlign='right';
+ cx.fillText('Hz', cv.width-4, b.y+b.h+3);
+}
+
+function draw(db){
+ const w=cv.width,h=cv.height; cx.clearRect(0,0,w,h);
+ const b=plotBox();
+ axes(b);
+ if(!db){cx.fillStyle='#7E888F';cx.font='13px system-ui';cx.textAlign='center';cx.textBaseline='middle';
+         cx.fillText('nothing playing',b.x+b.w/2,b.y+b.h/2);return}
+ cx.save(); cx.beginPath(); cx.rect(b.x,b.y,b.w,b.h); cx.clip();
+ cx.beginPath();
+ for(let i=0;i<db.length;i++){
+   const x=b.x + i/(db.length-1)*b.w, y=yOf(db[i],b);
+   i?cx.lineTo(x,y):cx.moveTo(x,y);
+ }
+ cx.strokeStyle='#33C7BC'; cx.lineWidth=1.5; cx.stroke();
+ cx.restore();
+}
+async function live(){
+ for(;;){
+  try{
+   const r=await fetch('/agent/live');
+   const rd=r.body.getReader(); const dec=new TextDecoder(); let buf='';
+   for(;;){
+     const {value,done}=await rd.read(); if(done) break;
+     buf+=dec.decode(value,{stream:true});
+     let nl; while((nl=buf.indexOf('\n'))>=0){
+       const line=buf.slice(0,nl); buf=buf.slice(nl+1);
+       if(!line.trim()) continue;
+       let d; try{ d=JSON.parse(line) }catch(e){ continue }
+       if(d.f) grid=f32(d.f);
+       draw(d.db? f32(d.db) : null);
+     }
+   }
+  }catch(e){ draw(null) }
+  await new Promise(r=>setTimeout(r,1500));
+ }
+}
+refresh(); setInterval(refresh,1500); live();
+</script></body></html>

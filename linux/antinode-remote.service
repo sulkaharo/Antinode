@@ -1,0 +1,88 @@
+# Antinode in REMOTE mode -- the Pi serves the control + measurement API so a laptop can
+# measure, design and drive playback against it. This is the dev / split-setup service; the
+# appliance-that-boots-into-playback one is antinode.service beside it.
+#
+# pi-setup.sh installs this for you, substituting the real user and path. To install by hand:
+#   sudo cp linux/antinode-remote.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now antinode-remote
+# Edit User/WorkingDirectory below if you did not clone to /home/pi/corrector.
+#
+# --lan makes the API reachable from other machines, which is the whole point here. That API
+# has no authentication, so this belongs on a home LAN, not a hostile network.
+
+[Unit]
+Description=Antinode remote (measurement + control API)
+After=sound.target network-online.target
+Wants=sound.target network-online.target
+# The tee must be WRITING before the engine opens its fan-out, so it starts first.
+#
+# `airplay-setup.sh` has written the same ordering as a drop-in since 2026-07-29, which is what
+# provisioned appliances actually run. This is here for the case that installer never ran: the
+# base unit should not depend on an optional one having been executed to be correctly ordered.
+#
+# `Wants=` is deliberately NOT set: this service is useful on a machine with no tee at all (the
+# desktop-driven split setup), so a missing tee must not keep the API down. This only says "if it
+# is going to start, start it first".
+After=antinode-tee.service
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/corrector
+# --capture is the program source: the HAT's line-in, or a loopback for a network source.
+# Set it to your card; hw:1,0 is a common HAT capture. --playback picks the output card.
+ExecStart=/home/pi/corrector/.venv/bin/python -m corrector.cli remote --lan --capture hw:1,0
+# A USB DAC or HAT may still be enumerating at boot.
+ExecStartPre=/bin/sleep 3
+# Home Assistant, if there is a broker. Optional and absent by default: with no file here the
+# bridge tries the conventional .local broker names, and reports why not if it finds none.
+#
+# A stock HA Mosquitto refuses anonymous clients, so it usually needs credentials. They go in this
+# file rather than on the command line -- the command line is in `ps` for every user on the box --
+# and the file is NOT in the repo, because a password in a git history is a password to rotate.
+#
+# Written by `./linux/ha-setup.sh` from your Mac, which prompts with the echo off and pipes the
+# value straight in over ssh. Do not hand-roll it: the script creates the file 0600 before the
+# password lands in it, keeps the value out of `ps` on both machines, and then reads back what the
+# appliance actually says rather than assuming it worked.
+#
+# The leading `-` means "carry on if it is missing", which is the normal case.
+EnvironmentFile=-/home/pi/.corrector/mqtt.env
+# Let the non-root service also bind port 80 (the browser convenience: http://<host> with no
+# :8080). Binding a port below 1024 needs this capability; without it the server just skips
+# port 80 and 8080 still works.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=3
+# Cores 2 and 3 are the audio path's; 0 and 1 are the OS's.
+#
+# Every mmc and xhci interrupt on this board is serviced on CPU0 -- measured: mmc1 alone had
+# 3,801,939 of them, all on CPU0, with no irqaffinity set. An unpinned real-time thread is free to
+# be scheduled onto exactly the core servicing the SD card, and an SD card on this appliance spends
+# 37 ms of device time on an average write. That is not a latency an audio path should be exposed
+# to by luck of the scheduler.
+#
+# ⚠️ Honest note on evidence: pinning did NOT reduce average loss in a provoked-stall test here --
+# crowding everything onto one core actually measured better, because sharing a core serialises the
+# tee with the engine so it cannot race ahead and overfill a fan-out. This is engineered for
+# WORST-CASE latency rather than average throughput, which is the property a real-time path needs
+# and the one a throughput test does not show.
+#
+# Pairs with isolcpus=2,3 irqaffinity=0,1 in /boot/firmware/cmdline.txt, which is what actually
+# keeps other work OFF these cores; without that line this is a preference rather than a reservation.
+CPUAffinity=2 3
+Nice=-10
+# Real-time headroom for the CHILD, not for this Python service. The source feeder spawns
+# antinode-tee, and that child -- not the antinode-tee unit -- is what writes the bus. A unit
+# cannot hand scheduling to a process it did not start, so the tee asks for SCHED_FIFO itself
+# and CamillaDSP is spawned under `chrt` (camilla._rt_prefix);
+# an unprivileged process may only do that within RLIMIT_RTPRIO, which is 0 by default. Without
+# this line the request is refused and the tee drops blocks under load, which is audible as a
+# warble and reported as no xrun anywhere.
+LimitRTPRIO=30
+IOSchedulingClass=realtime
+KillSignal=SIGTERM
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

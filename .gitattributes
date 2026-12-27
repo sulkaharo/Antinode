@@ -1,0 +1,9 @@
+# Line endings that survive a Windows checkout (core.autocrlf=true would otherwise
+# stamp CRLF onto everything). The POSIX scripts must stay LF: bash cannot parse a
+# line-continuation backslash followed by \r, and pi-deploy.sh rsyncs these files
+# verbatim onto a Pi. The Windows .cmd files must stay CRLF: cmd.exe mis-parses
+# multi-line blocks with bare LF on older shells.
+*.sh        text eol=lf
+*.command   text eol=lf
+*.service   text eol=lf
+*.cmd       text eol=crlf

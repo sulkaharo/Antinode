@@ -1,0 +1,70 @@
+# Run the suite on Linux. This exists because every appliance branch in this project --
+# `plat.IS_LINUX`, the tee, the feeder, the source arbiter, the systemd install path -- was
+# exercised only on a developer's Mac and on Windows CI (docs/agent-todo.md G6).
+#
+# That is not a hypothetical gap. Four Windows CI failures on 2026-08-30 were what a platform gap
+# looks like when it finally reports, and the platform this software actually SHIPS on had no job
+# at all. The appliance is a Raspberry Pi; ubuntu-latest is not that, but it is Linux, and the
+# branches that differ from macOS are the ones this catches.
+#
+# No PyInstaller step: there is no frozen Linux build. This is the suite, on Linux, and nothing
+# else -- it should stay fast enough to run on every push.
+name: linux-tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "linux/**"
+      - "scripts/**"
+      - "run_tests.py"
+      - "pyproject.toml"
+      - ".github/workflows/linux-tests.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "linux/**"
+      - "scripts/**"
+      - "run_tests.py"
+      - "pyproject.toml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      # ALSA headers, so `linux/antinode-tee.c` is COMPILED here rather than only on the Pi.
+      # The tee is the one piece of C in the project and nothing outside the appliance ever
+      # built it -- a syntax error reached the Pi and was found by the deploy failing.
+      - name: Install ALSA development headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
+      - name: Install dependencies
+        # --extra dev is load-bearing: run_tests.py is a pytest wrapper and exits 4 without
+        # pytest rather than running a reduced suite. See the note in windows-exe.yml.
+        run: uv sync --extra hw --extra ha --extra dev
+
+      - name: Compile the loopback tee
+        # -Werror on purpose. This file runs as a real-time thread on the appliance and a
+        # warning here is the class of thing that becomes an audible fault.
+        run: gcc -O2 -Wall -Wextra -Werror -o /tmp/antinode-tee linux/antinode-tee.c -lasound -lpthread
+
+      - name: Shell-check the install scripts
+        # `bash -n` on Linux, where the scripts actually run. tests/test_pi_scripts.py skips
+        # these when no working bash exists, which on Windows CI means it skips them.
+        run: |
+          for f in linux/*.sh; do bash -n "$f"; done
+
+      - name: Run the test suite
+        # There is no sound card on a CI runner. Anything needing one must skip itself rather
+        # than fail -- the same discipline the Windows job forced.
+        run: uv run python run_tests.py

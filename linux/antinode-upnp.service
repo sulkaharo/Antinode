@@ -1,0 +1,48 @@
+# UPnP / DLNA into the appliance, as a third streaming source beside AirPlay and Bluetooth.
+#
+# The chain:  a phone, Home Assistant, any DLNA controller
+#               --HTTP--> gmediarender (GStreamer decodes it)
+#               --ALSA--> plughw:Loopback2,0,0
+#               --> the source arbiter --> the bus --> the tee --> the engines
+#
+# gmediarender rather than our own renderer, for the reason shairport-sync is not reimplemented
+# either: SSDP, SOAP, AVTransport, RenderingControl and a decoder for every container anyone might
+# push is a protocol stack, not glue. What this project adds is the part nobody else can -- putting
+# the result on a bus that is room-corrected.
+#
+# It lands on a SECOND snd-aloop card because the first one is full; see feeder.UPNP_CARD and
+# linux/antinode-loopback.conf. That card needs a reboot to appear.
+#
+# Home Assistant discovers this by itself: its built-in "DLNA Digital Media Renderer" integration
+# listens for the SSDP announcement below and offers the device in Settings -> Devices & services,
+# with a real media_player entity. No custom component, no broker, no credentials.
+
+[Unit]
+Description=Antinode UPnP/DLNA renderer (a streaming source on loopback card 2)
+After=sound.target network-online.target
+Wants=sound.target network-online.target
+
+[Service]
+Type=simple
+User=pi
+# --gstout-audiosink/-audiodevice put GStreamer on the cable. plughw, not hw: a controller may push
+# 44.1 kHz and the cable is pinned to the bus's rate, so something has to convert and ALSA's plug
+# layer is the cheapest thing that can.
+#
+# ⚠️ --gstout-initial-volume-db is 0 and should stay there. A controller's volume slider reaches
+# RenderingControl and attenuates the stream BEFORE the bus, which is a source trim -- it is not
+# the appliance's master fader, and it must not be treated as one. Two controls, two jobs, at two
+# different points in the chain: the trim rides with this source, the master rides with the room.
+ExecStart=/usr/bin/gmediarender \
+    --friendly-name=Antinode \
+    --uuid=antinode-upnp \
+    --gstout-audiosink=alsasink \
+    --gstout-audiodevice=plughw:Loopback2,0,0 \
+    --gstout-initial-volume-db=0
+Restart=always
+RestartSec=3
+# Nothing here writes to the SD card; keep it that way. The logs are volatile (journald-antinode).
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

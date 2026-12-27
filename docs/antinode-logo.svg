@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="132" viewBox="0 0 520 132">
+<rect width="520" height="132" rx="16" fill="#0E1012"/>
+<rect x="26.0" y="22.0" width="88.0" height="88.0" rx="22.9" fill="#132726" stroke="#33C7BC" stroke-width="3.5"/>
+<line x1="43.6" y1="66.0" x2="96.4" y2="66.0" stroke="#7E888F" stroke-opacity="0.55" stroke-width="2.5"/>
+<polyline points="43.6,66.0 44.4,65.9 45.3,65.9 46.1,65.8 47.0,65.6 47.8,65.4 48.6,65.0 49.5,64.4 50.3,63.6 51.1,62.6 52.0,61.2 52.8,59.6 53.7,57.7 54.5,55.7 55.3,53.5 56.2,51.4 57.0,49.6 57.8,48.2 58.7,47.3 59.5,47.1 60.4,47.5 61.2,48.6 62.0,50.3 62.9,52.4 63.7,54.7 64.6,57.3 65.4,59.8 66.2,62.3 67.1,64.7 67.9,66.9 68.7,69.0 69.6,70.8 70.4,72.3 71.3,73.6 72.1,74.6 72.9,75.2 73.8,75.4 74.6,75.2 75.4,74.8 76.3,74.0 77.1,73.1 78.0,72.0 78.8,71.0 79.6,69.9 80.5,69.0 81.3,68.1 82.2,67.4 83.0,66.9 83.8,66.6 84.7,66.4 85.5,66.2 86.3,66.1 87.2,66.1 88.0,66.0 88.9,66.0 89.7,66.0 90.5,66.0 91.4,66.0 92.2,66.0 93.0,66.0 93.9,66.0 94.7,66.0 95.6,66.0 96.4,66.0" fill="none" stroke="#33C7BC" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="96.4" cy="66.0" r="5.3" fill="#33C7BC"/>
+<text x="140.0" y="68.6" font-family="Helvetica,Arial,sans-serif" font-size="40" font-weight="600" letter-spacing="7" fill="#E4E8EA">ANTINODE</text>
+<text x="142.0" y="95.0" font-family="Helvetica,Arial,sans-serif" font-size="15" letter-spacing="3" fill="#7E888F">ROOM CORRECTION</text>
+</svg>

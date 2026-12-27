@@ -1,0 +1,82 @@
+# Antinode loopback tee -- the tight glue that lets the correction engine AND the live-spectrum
+# tap each read the program without fighting over one capture. It is the SINGLE reader of the
+# routing's source -- shairport's loopback by default -- and copies every frame to private fanouts:
+# the mains engine captures hw:Loopback,1,1, a second card's engine hw:Loopback,1,2, the live tap
+# hw:Loopback,1,3 and the bus meter hw:Loopback,1,4.
+#
+# **That list is not the owner of itself: `tee.FANOUT_ROLES` is, and a test fails when the two
+# disagree.** The bus meter used to read 1,2 -- the second card's cable -- under a comment saying
+# 1,2 had no consumer, so a two-card appliance would have put two readers on one `hw:` capture,
+# which admits exactly one. See docs/agent-todo.md G3.
+#
+# Nothing shares a ring, so a tap can no longer jitter the engine's capture clock
+# (the dsnoop failure that glitched audio), and the mains and sub run as independent, per-card,
+# drift-compensated engines instead of one ALSA `type multi` device with no clock compensation.
+#
+# airplay-setup.sh builds the binary and installs this for you, substituting the real user and
+# path. To install by hand:
+#   gcc -O2 -o ~/.corrector/bin/antinode-tee linux/antinode-tee.c -lasound -lpthread
+#   sudo cp linux/antinode-tee.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now antinode-tee
+#
+# It blocks harmlessly until shairport feeds it, so it need not be ordered after shairport-sync;
+# the engine service is ordered AFTER this one so its capture has a writer.
+
+[Unit]
+Description=Antinode loopback tee (fans the AirPlay loopback to the engine + the live tap)
+After=sound.target
+Wants=sound.target
+
+[Service]
+Type=simple
+User=pi
+# Pass-through fan-out: read the program source, copy to the engines' and the tap's subdevices.
+# -c/-r/-f default to 2ch/44100/S32_LE (AirPlay); raise -c up to 8 for a multichannel HAT source.
+#
+# WHICH source is configuration, not a boot argument: it follows the routing's capture device, so
+# the graphs and the second engine work from the DAC's own input as well as from AirPlay. The app
+# writes tee.env and this unit reads it; the default below applies until it does. The app needs no
+# privileges to apply a change -- --watch makes the tee exit when the file changes and Restart
+# brings it back with the new value.
+Environment=ANTINODE_TEE_SOURCE=hw:Loopback,1,0
+EnvironmentFile=-/home/pi/.corrector/tee.env
+ExecStart=/home/pi/.corrector/bin/antinode-tee --watch /home/pi/.corrector/tee.env $ANTINODE_TEE_ARGS ${ANTINODE_TEE_SOURCE} hw:Loopback,0,1 hw:Loopback,0,2 hw:Loopback,0,3 hw:Loopback,0,4
+# It is in the audio path and self-heals internally, but if it ever dies, get it straight back.
+Restart=always
+RestartSec=1
+# Feeds the engine, so schedule it at least as tightly as the engine (which runs Nice=-10).
+Nice=-11
+# Real-time CPU scheduling, not just a nice level. This process is a copy loop between ALSA
+# buffers: if it is not scheduled promptly it has nothing to give its consumers, and the write
+# loop's answer to that is to DROP the block -- audible, and reported as no xrun. A nice level is
+# a hint; SCHED_FIFO is the thing that actually keeps a real-time audio path fed. Priority is low
+# within the RT band, well under the kernel threads, because this is a copy and not a deadline.
+# Cores 2 and 3 are the audio path's; 0 and 1 are the OS's.
+#
+# Every mmc and xhci interrupt on this board is serviced on CPU0 -- measured: mmc1 alone had
+# 3,801,939 of them, all on CPU0, with no irqaffinity set. An unpinned real-time thread is free to
+# be scheduled onto exactly the core servicing the SD card, and an SD card on this appliance spends
+# 37 ms of device time on an average write. That is not a latency an audio path should be exposed
+# to by luck of the scheduler.
+#
+# ⚠️ Honest note on evidence: pinning did NOT reduce average loss in a provoked-stall test here --
+# crowding everything onto one core actually measured better, because sharing a core serialises the
+# tee with the engine so it cannot race ahead and overfill a fan-out. This is engineered for
+# WORST-CASE latency rather than average throughput, which is the property a real-time path needs
+# and the one a throughput test does not show.
+#
+# Pairs with isolcpus=2,3 irqaffinity=0,1 in /boot/firmware/cmdline.txt, which is what actually
+# keeps other work OFF these cores; without that line this is a preference rather than a reservation.
+CPUAffinity=2 3
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=20
+# The binary also asks for SCHED_FIFO itself, so that the copy the source feeder spawns as a
+# child gets it too. An unprivileged process may only ask within RLIMIT_RTPRIO.
+LimitRTPRIO=25
+IOSchedulingClass=realtime
+IOSchedulingPriority=2
+KillSignal=SIGTERM
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

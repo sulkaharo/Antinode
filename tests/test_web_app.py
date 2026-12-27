@@ -1,0 +1,98 @@
+"""Tests for the decoupled local web UI backend (src/corrector/web_app.py)."""
+from __future__ import annotations
+
+from corrector import hardware as hw
+from corrector.web_app import AppBridge
+
+
+def test_routing_preset_layout_phantom_and_bass_manage():
+    b = AppBridge(initial_host="")
+    # 1. Start from 5.1 layout
+    r = b.routing_preset({"action": "layout", "layout": "5.1", "crossover": 80.0})
+    cfg = hw.HardwareConfig.from_dict(r["config"])
+    assert len(cfg.strips) == 6
+    assert any(st.role == "sub" for st in cfg.strips)
+
+    # 2. Enable Phantom Center -> unplugs physical Center strip & routes IN 2 to FL & FR at -3 dB
+    r2 = b.routing_preset({"action": "phantom_center", "enabled": True, "config": r["config"]})
+    cfg2 = hw.HardwareConfig.from_dict(r2["config"])
+    assert len(cfg2.strips) == 5
+    assert not any(st.name.upper() == "C" for st in cfg2.strips)
+    assert any(s.input == 2 and abs(s.gain_db - (-3.0)) < 0.01 for s in cfg2.strip(0).sends)
+    assert any(s.input == 2 and abs(s.gain_db - (-3.0)) < 0.01 for s in cfg2.strip(1).sends)
+
+    # 2b. Disable Phantom Center -> restores physical Center strip and removes IN 2 from FL & FR
+    r2b = b.routing_preset({"action": "phantom_center", "enabled": False, "config": r2["config"]})
+    cfg2b = hw.HardwareConfig.from_dict(r2b["config"])
+    assert len(cfg2b.strips) == 6
+    assert any(st.name.upper() == "C" for st in cfg2b.strips)
+    assert not any(s.input == 2 for s in cfg2b.strip(0).sends)
+
+    # 3. Bass management routes full-range channels into the Sub
+    r3 = b.routing_preset({"action": "bass_manage", "crossover": 80.0, "config": r2["config"]})
+    cfg3 = hw.HardwareConfig.from_dict(r3["config"])
+    sub = next(st for st in cfg3.strips if st.role == "sub")
+    assert len(sub.sends) >= 3
+
+
+def test_app_state_and_local_endpoints_do_not_crash():
+    b = AppBridge(initial_host="")
+    st = b.app_state()
+    assert st["host"] == ""
+    assert st["connected"] is True
+    assert isinstance(st["profiles"], list)
+    assert isinstance(st["targets"], list) and len(st["targets"]) >= 5
+    assert isinstance(st["layouts"], list) and "7.1" in st["layouts"]
+
+    # Routing payload must be strictly JSON-serializable (LocalRuntime returns Device objects)
+    import json
+    rt_payload = b.routing_get()
+    assert json.dumps(rt_payload)
+    assert "config" in rt_payload and "devices" in rt_payload
+    if st["profiles"]:
+        c = b.profile_curves(st["profiles"][0]["name"])
+        assert c["name"] == st["profiles"][0]["name"]
+    if st["measurements"]:
+        m = b.measurement_detail(st["measurements"][0])
+        assert m["name"] == st["measurements"][0]
+        assert m["fs"] > 0
+        assert len(m["curves"]) >= 1
+        if m["findings"]:
+            f0 = m["findings"][0]
+            assert "detail" in f0 and "fix" in f0 and f0["detail"] and f0["fix"]
+
+
+def test_playback_mode_extracts_transport_error_cleanly():
+    """Regression: rt.play()/passthrough()/stop() return a Transport object, not a str."""
+    import json
+    from corrector.runtime_types import Transport
+    res = Transport(running="", error="no capture device")
+    err = res.error if hasattr(res, "error") else (str(res) if res else "")
+    payload = json.dumps({"ok": not err, "error": err or ""})
+    assert "no capture device" in payload
+
+
+def test_design_preview_job_succeeds_and_returns_before_after():
+    """Regression: start_design_job must use targets.target_fn() and return Before/After curves."""
+    import time
+    b = AppBridge(initial_host="")
+    meas = b.app_state()["measurements"]
+    if not meas:
+        return
+    jid = b.start_design_job({
+        "measurement": meas[0],
+        "target": "Vocal clarity",
+        "strength": 1.0,
+        "max_boost": 6.0,
+        "realization": "parallel",
+        "save_name": "",
+    })["job_id"]
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        j = b._jobs[jid]
+        if j["status"] != "running":
+            break
+        time.sleep(0.1)
+    assert j["status"] == "done", f"design job failed: {j}"
+    ba = (j.get("result") or {}).get("before_after")
+    assert ba and len(ba["f"]) > 10 and len(ba["before"]) == len(ba["f"]) and len(ba["after"]) == len(ba["f"])

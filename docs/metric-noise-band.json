@@ -1,0 +1,173 @@
+{
+ "per_run": {
+  "Femma/fir": {
+   "dev_target_db": {
+    "mean": 3.554,
+    "std": 0.113,
+    "n": 5
+   },
+   "interaural_db": {
+    "mean": 0.379,
+    "std": 0.036,
+    "n": 5
+   },
+   "interaural_worst_db": {
+    "mean": 1.436,
+    "std": 0.167,
+    "n": 5
+   },
+   "peak_boost_db": {
+    "mean": 4.562,
+    "std": 0.443,
+    "n": 5
+   },
+   "excursion_effort": {
+    "mean": 41821973.491,
+    "std": 3846728.501,
+    "n": 5
+   }
+  },
+  "Femma/parallel": {
+   "dev_target_db": {
+    "mean": 2.153,
+    "std": 0.192,
+    "n": 5
+   },
+   "interaural_db": {
+    "mean": 0.034,
+    "std": 0.005,
+    "n": 5
+   },
+   "interaural_worst_db": {
+    "mean": 0.154,
+    "std": 0.03,
+    "n": 5
+   },
+   "peak_boost_db": {
+    "mean": 6.02,
+    "std": 0.019,
+    "n": 5
+   },
+   "excursion_effort": {
+    "mean": 81150501.696,
+    "std": 474987.542,
+    "n": 5
+   }
+  },
+  "Femma/parallel-phase": {
+   "dev_target_db": {
+    "mean": 2.482,
+    "std": 0.231,
+    "n": 5
+   },
+   "interaural_db": {
+    "mean": 0.316,
+    "std": 0.042,
+    "n": 5
+   },
+   "interaural_worst_db": {
+    "mean": 1.235,
+    "std": 0.297,
+    "n": 5
+   },
+   "peak_boost_db": {
+    "mean": 6.028,
+    "std": 0.023,
+    "n": 5
+   },
+   "excursion_effort": {
+    "mean": 68540971.457,
+    "std": 5156509.652,
+    "n": 5
+   }
+  },
+  "Tripla/fir": {
+   "dev_target_db": {
+    "mean": 4.283,
+    "std": 0.535,
+    "n": 3
+   },
+   "interaural_db": {
+    "mean": 0.541,
+    "std": 0.123,
+    "n": 3
+   },
+   "interaural_worst_db": {
+    "mean": 2.278,
+    "std": 0.891,
+    "n": 3
+   },
+   "peak_boost_db": {
+    "mean": 5.511,
+    "std": 0.315,
+    "n": 3
+   },
+   "excursion_effort": {
+    "mean": 48695309.698,
+    "std": 6596159.705,
+    "n": 3
+   }
+  },
+  "Tripla/parallel": {
+   "dev_target_db": {
+    "mean": 2.982,
+    "std": 0.771,
+    "n": 3
+   },
+   "interaural_db": {
+    "mean": 0.069,
+    "std": 0.017,
+    "n": 3
+   },
+   "interaural_worst_db": {
+    "mean": 0.271,
+    "std": 0.111,
+    "n": 3
+   },
+   "peak_boost_db": {
+    "mean": 6.039,
+    "std": 0.028,
+    "n": 3
+   },
+   "excursion_effort": {
+    "mean": 74289840.098,
+    "std": 14060527.374,
+    "n": 3
+   }
+  },
+  "Tripla/parallel-phase": {
+   "dev_target_db": {
+    "mean": 4.2,
+    "std": 0.994,
+    "n": 3
+   },
+   "interaural_db": {
+    "mean": 0.913,
+    "std": 0.567,
+    "n": 3
+   },
+   "interaural_worst_db": {
+    "mean": 2.964,
+    "std": 0.969,
+    "n": 3
+   },
+   "peak_boost_db": {
+    "mean": 6.02,
+    "std": 0.069,
+    "n": 3
+   },
+   "excursion_effort": {
+    "mean": 41009200.015,
+    "std": 7001037.387,
+    "n": 3
+   }
+  }
+ },
+ "band": {
+  "dev_target_db": 0.573,
+  "interaural_db": 0.238,
+  "interaural_worst_db": 0.557,
+  "peak_boost_db": 0.224,
+  "excursion_effort": 7436786.969
+ }
+}

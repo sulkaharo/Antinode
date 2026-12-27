@@ -1,0 +1,142 @@
+import type {
+  AppState,
+  HardwareConfig,
+  LiveTelemetry,
+  MeasurementDetail,
+  RoutingPayload,
+} from './types'
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    ...init,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`)
+  }
+  return data as T
+}
+
+export const api = {
+  getState: (refresh = false) =>
+    req<AppState>(`/api/app/state${refresh ? '?refresh=1' : ''}`),
+
+  setHost: (host: string) =>
+    req<AppState>('/api/app/host', {
+      method: 'POST',
+      body: JSON.stringify({ host }),
+    }),
+
+  discoverHosts: () =>
+    req<{ agents: Array<{ host?: string; address?: string; name?: string; ip?: string }> }>(
+      '/api/app/discover'
+    ),
+
+  setPlaybackMode: (mode: 'corrected' | 'passthrough' | 'stop', profile?: string) =>
+    req<{ ok: boolean; error: string }>('/api/app/playback/mode', {
+      method: 'POST',
+      body: JSON.stringify({ mode, profile }),
+    }),
+
+  setVolume: (volume_db: number) =>
+    req<{ ok: boolean; error: string }>('/api/app/playback/volume', {
+      method: 'POST',
+      body: JSON.stringify({ volume_db }),
+    }),
+
+  getLive: () => req<LiveTelemetry>('/api/app/live'),
+
+  getRouting: () => req<RoutingPayload>('/api/app/routing'),
+
+  saveRouting: (config: HardwareConfig) =>
+    req<{ ok: boolean; error?: string; problems: string[]; warnings: string[]; config?: HardwareConfig }>(
+      '/api/app/routing',
+      { method: 'POST', body: JSON.stringify({ config }) }
+    ),
+
+  applyRoutingPreset: (payload: Record<string, any>) =>
+    req<{ config: HardwareConfig; problems: string[]; warnings: string[]; why_not_configured: string }>(
+      '/api/app/routing/preset',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  testTone: (out: number) =>
+    req<{ ok: boolean; error: string }>('/api/app/routing/test', {
+      method: 'POST',
+      body: JSON.stringify({ out }),
+    }),
+
+  getProfileCurves: (name: string) =>
+    req<{
+      name: string
+      meta: Record<string, any>
+      before_after: { before?: { f: number[]; db: number[] }; after?: { f: number[]; db: number[] }; target?: { f: number[]; db: number[] } } | null
+      fir_curve: { f: number[]; db: number[] } | null
+    }>(`/api/app/profiles/${encodeURIComponent(name)}/curves`),
+
+  pushProfile: (name: string, play = true) =>
+    req<{ ok: boolean; error: string; profiles: AppState['profiles'] }>('/api/app/profiles/push', {
+      method: 'POST',
+      body: JSON.stringify({ name, play }),
+    }),
+
+  deleteProfile: (name: string, on_remote = false) =>
+    req<{ ok: boolean; profiles: AppState['profiles'] }>('/api/app/profiles/delete', {
+      method: 'POST',
+      body: JSON.stringify({ name, on_remote }),
+    }),
+
+  getMeasurement: (name: string) =>
+    req<MeasurementDetail>(`/api/app/measurements/${encodeURIComponent(name)}`),
+
+  getMeasureSetup: () =>
+    req<{
+      host_label: string
+      mics: Array<{ name: string; in: number; is_umik: boolean }>
+      speakers: Array<{ out: number; name: string; role: string }>
+      cal_files: string[]
+      captured_positions: number
+      capture_groups: string[]
+    }>('/api/app/measure/setup'),
+
+  uploadCal: (filename: string, content: string) =>
+    req<{ ok: boolean; filename?: string; error?: string }>('/api/app/measure/cal', {
+      method: 'POST',
+      body: JSON.stringify({ filename, content }),
+    }),
+
+  startCapture: (body: { in_device: string; duration: number; cal_file: string }) =>
+    req<{ job_id: string }>('/api/app/measure/capture', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  saveMeasurement: (name: string) =>
+    req<{ ok: boolean; name?: string; measurements?: string[]; error?: string }>(
+      '/api/app/measure/save',
+      { method: 'POST', body: JSON.stringify({ name }) }
+    ),
+
+  clearCapture: () =>
+    req<{ ok: boolean; captured_positions: number }>('/api/app/measure/clear', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  startDesign: (body: Record<string, any>) =>
+    req<{ job_id: string }>('/api/app/design', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getJob: (id: string) =>
+    req<{
+      id: string
+      status: 'running' | 'done' | 'error'
+      progress: number
+      message: string
+      error: string
+      result: any
+    }>(`/api/app/jobs/${encodeURIComponent(id)}`),
+}

@@ -1,0 +1,70 @@
+# Build the Windows executable. This exists because PyInstaller cannot cross-compile: the exe
+# has to be produced on Windows, and this project is developed on a Mac. CI is therefore the
+# only place the Windows build is ever compiled or run.
+name: windows-exe
+
+on:
+  # Manual trigger only so pushes do not burn paid Windows runner minutes.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: |
+          uv sync --extra hw --extra gui --extra build --extra dev
+
+      - name: Run the test suite
+        # On Windows, not just on the developer's Mac. This is the only thing in the project
+        # that exercises the Windows branches of plat.py and the path handling around them.
+        #
+        # --extra dev above is load-bearing: run_tests.py is a pytest wrapper, and without
+        # pytest it exits 4 rather than running a reduced suite. That is deliberate. The
+        # previous runner executed each file as a script and silently ran 441 of 766 tests
+        # while reporting PASS, which is the failure mode this must never quietly repeat.
+        run: uv run python run_tests.py
+
+      - name: Freeze
+        run: uv run pyinstaller --noconfirm --clean windows/Antinode.spec
+
+      - name: Check that the frozen build works
+        # The most valuable step in this workflow. A bad bundle fails on a missing module or
+        # data file, which the unit tests cannot see (they run from source, where every file
+        # exists) and which reaches a user as a window that never opens.
+        #
+        # Start-Process -Wait, not a bare call: the exe is built for the GUI subsystem, so a
+        # shell does not block on it and never sees its exit code. It has no console either,
+        # so its output goes to the log file, which is why that is printed afterwards.
+        run: |
+          $p = Start-Process -FilePath dist\Antinode\Antinode.exe `
+                             -ArgumentList '--selftest' -Wait -PassThru
+          $log = Join-Path $env:USERPROFILE '.corrector\antinode.log'
+          if (Test-Path $log) { Get-Content $log } else { Write-Host "no log at $log" }
+          if ($p.ExitCode -ne 0) { throw "frozen build selftest failed ($($p.ExitCode))" }
+        shell: pwsh
+
+      - name: Zip
+        run: Compress-Archive -Path dist\Antinode\* -DestinationPath Antinode-windows.zip -Force
+        shell: pwsh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Antinode-windows
+          path: Antinode-windows.zip
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Antinode-windows.zip

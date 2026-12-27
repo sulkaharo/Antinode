@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Antinode — Mixed-Phase Room Correction &amp; Raspberry Pi Appliance</title>
+  <meta name="description" content="DIY mixed-phase room correction at 0 ms filter latency, running on a Raspberry Pi 5 appliance with CamillaDSP, 7-inch touch display, and browser Studio UI." />
+  <style>
+    :root {
+      --bg: #0c0d0f;
+      --panel: #14161a;
+      --panel-2: #0f1114;
+      --border: #23262d;
+      --border-hi: #343841;
+      --text: #eceae4;
+      --muted: #9a9ea8;
+      --dim: #666a73;
+      --brass: #d4a359;
+      --brass-hi: #e6bc78;
+      --blue: #7aa2d4;
+      --green: #4ade80;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--brass-hi); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre, .mono {
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(17, 19, 22, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 24px;
+      height: 58px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--text);
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      font-size: 13px;
+      text-decoration: none;
+    }
+    .brand:hover { text-decoration: none; }
+    .brand img { height: 26px; width: auto; }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover, .nav-links a.active { color: var(--brass-hi); text-decoration: none; }
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 40px 24px 80px;
+    }
+    .hero {
+      background: linear-gradient(180deg, #17191e 0%, #111317 100%);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 40px 36px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 4px;
+      background: rgba(212, 163, 89, 0.1);
+      border: 1px solid rgba(212, 163, 89, 0.35);
+      color: var(--brass-hi);
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: 16px 0 12px;
+      font-size: clamp(28px, 4vw, 40px);
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      font-size: 16px;
+      color: var(--muted);
+      max-width: 740px;
+      margin: 0 0 24px;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid var(--border-hi);
+      background: var(--panel);
+      color: var(--text);
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .btn:hover { border-color: var(--brass); text-decoration: none; }
+    .btn-primary {
+      background: var(--brass);
+      border-color: var(--brass);
+      color: #0c0d0f;
+    }
+    .btn-primary:hover { background: var(--brass-hi); border-color: var(--brass-hi); }
+    .install-box {
+      background: #090a0c;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-size: 13px;
+      color: var(--brass-hi);
+    }
+    .install-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.16em;
+      color: var(--dim);
+      margin-bottom: 6px;
+    }
+    section { margin-top: 44px; }
+    h2 {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.18em;
+      color: var(--brass);
+      margin: 0 0 16px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 15px;
+      color: var(--text);
+    }
+    .card p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .screens {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+    figure {
+      margin: 0;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    figure img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    figcaption {
+      padding: 10px 14px;
+      font-size: 12px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+    }
+    footer {
+      margin-top: 64px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--dim);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <nav class="nav">
+      <a class="brand" href="index.html">
+        <img src="antinode-logo.svg" alt="Antinode" />
+      </a>
+      <div class="nav-links">
+        <a class="active" href="index.html">Overview</a>
+        <a href="algorithm.html">Algorithm</a>
+        <a href="https://github.com/sulkaharo/Antinode/blob/main/docs/user-guide.md">User Guide</a>
+        <a href="https://github.com/sulkaharo/Antinode/blob/main/docs/hardware.md">Hardware</a>
+        <a href="https://github.com/sulkaharo/Antinode">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div class="hero">
+      <span class="badge mono">Open-Source · CamillaDSP · 0 ms Filter Latency</span>
+      <h1>Mixed-Phase Room Correction &amp; Raspberry Pi Appliance</h1>
+      <p class="lead">
+        Measure your room with a calibrated USB microphone, tame modal ringing and spatial room
+        modes with psychoacoustically regularised DSP, and play up to 8 corrected channels around
+        the clock on a Raspberry Pi 5 at ~16–20 ms end-to-end latency.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="algorithm.html">Read the Algorithm Deep-Dive →</a>
+        <a class="btn" href="https://github.com/sulkaharo/Antinode/blob/main/docs/user-guide.md">User Guide</a>
+        <a class="btn" href="https://github.com/sulkaharo/Antinode/blob/main/docs/hardware.md">Hardware Guide</a>
+        <a class="btn" href="https://github.com/sulkaharo/Antinode">View on GitHub</a>
+      </div>
+      <div class="install-box">
+        <div class="install-label mono">1-Line Raspberry Pi OS Lite (64-bit) Installer</div>
+        <code>curl -fsSL https://raw.githubusercontent.com/sulkaharo/Antinode/main/linux/install-pi.sh | bash</code>
+      </div>
+    </div>
+
+    <section>
+      <h2>Beyond Ordinary Magnitude EQ</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>Common-Pole Modal Decay</h3>
+          <p>Pooled multi-seat AR pole estimation (20–220 Hz) and minimum-phase CAP biquads shorten audible bass ringing against Fazenda (2015) perceptual decay thresholds.</p>
+        </div>
+        <div class="card">
+          <h3>Spatial LF Mode Control</h3>
+          <p>Identifies how each speaker couples to room modes and drives sources orthogonally so modes are not excited anywhere in the room.</p>
+        </div>
+        <div class="card">
+          <h3>0 ms Fixed-Pole Parallel</h3>
+          <p>ERB-spaced Bank/Kautz parallel filter bank with Kirkeby regularisation, roex boost caps, Bücklein peak-vs-dip IRLS, 1/f² excursion protection, and ~6 ms direct-sound preservation.</p>
+        </div>
+        <div class="card">
+          <h3>Multichannel Coherence</h3>
+          <p>L/R pair matching, L–C–R ERB timbre matching, 100–800 Hz causal all-pass ITD alignment, subwoofer crossover phase alignment, and Terhardt dynamic loudness.</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Studio Web UI &amp; 7-Inch Touch Screen</h2>
+      <div class="screens">
+        <figure>
+          <img src="screens/panel-compact.png" alt="Antinode 7-inch touch display COMPACT view" />
+          <figcaption>7-inch Touch Display 2 — native 60 fps DRM/KMS + OpenGL ES renderer (COMPACT view).</figcaption>
+        </figure>
+        <figure>
+          <img src="screens/ui-playback.png" alt="Antinode Studio Web UI Playback" />
+          <figcaption>Studio Web UI served directly from <code>http://antinode.local</code> — Playback &amp; Real-Time Analyzer.</figcaption>
+        </figure>
+        <figure>
+          <img src="screens/ui-setup.png" alt="Antinode Visual Patchbay" />
+          <figcaption>Visual Node Patchbay — 7.1 + Phantom Center, LR4 crossovers, and RASPIAUDIO 8xIN+8xOUT mapping.</figcaption>
+        </figure>
+        <figure>
+          <img src="screens/ui-calibrate.png" alt="Antinode Calibrate and Room Diagnosis" />
+          <figcaption>Browser-based USB mic room capture, multi-seat response plots, and interactive Room Diagnosis.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <footer>
+      <span>Antinode — Apache-2.0 Open Source · Built on published acoustic &amp; DSP literature</span>
+      <span><a href="algorithm.html">Algorithm Reference</a> · <a href="https://github.com/sulkaharo/Antinode">github.com/sulkaharo/Antinode</a></span>
+    </footer>
+  </main>
+</body>
+</html>

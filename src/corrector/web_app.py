@@ -1,0 +1,989 @@
+"""Clean local web backend (BFF) for the modern Antinode Web/Desktop UI.
+
+Zero global UI god-object (`U`), zero `gui*.py` imports. Talks directly to the
+existing decoupled backend (`runtime`, `store`, `hardware`, `design`, `targets`,
+`layouts`, `diagnose`) and serves the Vite-built SPA from `<repo>/ui/dist`.
+
+Run directly:
+    python -m corrector.web_app [--host 127.0.0.1] [--port 8765] [--no-open]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import os
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from . import diagnose as _diag
+from . import hardware as _hw
+from . import layouts as _lay
+from . import store as _store
+from . import targets as _targets
+from .analyze import smooth_erb
+from .design import default_target, design_channel
+from .runtime import LocalRuntime, RemoteRuntime, Runtime, compare_libraries, transfer
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_MEIPASS = getattr(sys, "_MEIPASS", None)
+_DIST_DIR = (Path(_MEIPASS) / "ui" / "dist") if _MEIPASS else (_REPO_ROOT / "ui" / "dist")
+
+
+def _load_default_host() -> str:
+    """Read last-used remote host from settings.json (read-only, never writes)."""
+    try:
+        p = Path(_store.home()) / "settings.json"
+        if p.is_file():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            h = str(data.get("remote_host") or "").strip()
+            if h:
+                return h
+    except Exception:
+        pass
+    return ""
+
+
+def _read_profile_meta(name: str) -> dict:
+    try:
+        p = Path(_store.home()) / "profiles" / name / "meta.json"
+        if p.is_file():
+            return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {}
+
+
+def _profile_freshness(meta: dict) -> tuple[bool, list[str]]:
+    """Single source of truth for whether a saved profile was built by older code."""
+    try:
+        from .gui_data import _code_stamp
+        saved = meta.get("code_stamp")
+        if not isinstance(saved, dict) or not saved:
+            return False, []
+        cur = _code_stamp()
+        changed = [k for k, v in cur.items() if saved.get(k) and saved.get(k) != v]
+        return bool(changed), changed
+    except Exception:
+        return False, []
+
+
+def _fir_curve(name: str) -> dict | None:
+    try:
+        corrs, _meta = _store.load_profile(name)
+        grid = np.geomspace(20.0, 20000.0, 220)
+        mags = []
+        for c in corrs.values():
+            nfft = 1 << 16
+            H = 20.0 * np.log10(np.abs(np.fft.rfft(np.asarray(c.fir, float), nfft)) + 1e-12)
+            f = np.fft.rfftfreq(nfft, 1.0 / c.fs)
+            y = np.interp(grid, f, H)
+            mags.append(y - np.median(y[(grid >= 200) & (grid <= 2000)]))
+        if not mags:
+            return None
+        avg = smooth_erb(grid, np.mean(mags, axis=0), "db")
+        return {"f": [round(float(x), 1) for x in grid],
+                "db": [round(float(x), 2) for x in avg]}
+    except Exception:
+        return None
+
+
+def _downsample_xy(f, y, n: int = 220) -> dict | None:
+    try:
+        fa = np.asarray(f, float)
+        ya = np.asarray(y, float)
+        if fa.size < 2 or ya.size < 2:
+            return None
+        grid = np.geomspace(max(20.0, float(fa[0])), min(20000.0, float(fa[-1])), n)
+        yi = np.interp(grid, fa, ya)
+        return {"f": [round(float(x), 1) for x in grid],
+                "db": [round(float(x), 2) for x in yi]}
+    except Exception:
+        return None
+
+
+class AppBridge:
+    """Stateless-by-default bridge between the Web UI and Antinode's Python backend."""
+
+    def __init__(self, initial_host: str | None = None, local_rt: Runtime | None = None,
+                 state_overlay=None, host_label: str = "", live_provider=None) -> None:
+        self._lock = threading.RLock()
+        self.host: str = (_load_default_host() if initial_host is None else initial_host).strip()
+        self._local: Runtime = local_rt if local_rt is not None else LocalRuntime()
+        self._state_overlay = state_overlay
+        self._host_label = host_label
+        self._live_provider = live_provider
+        self._remote_cache: dict[str, RemoteRuntime] = {}
+        self._tap = None
+        self._tap_host: str | None = None
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._sync_cache: tuple[float, str, dict[str, str]] = (0.0, "", {})
+        self._capture: dict[str, Any] = {
+            "positions": [], "groups": [], "arrivals": {}, "fs": 48000,
+            "cal_path": "", "latency_s": None, "layout": "",
+        }
+
+    def rt(self, host: str | None = None) -> Runtime:
+        h = (self.host if host is None else host).strip()
+        if not h:
+            return self._local
+        with self._lock:
+            r = self._remote_cache.get(h)
+            if r is None:
+                r = RemoteRuntime(h, timeout=2.5)
+                self._remote_cache[h] = r
+            return r
+
+    def set_host(self, host: str) -> dict:
+        with self._lock:
+            self.host = (host or "").strip()
+            self._sync_cache = (0.0, "", {})
+            self._stop_tap()
+        return self.app_state(refresh_sync=True)
+
+    def _stop_tap(self) -> None:
+        if self._tap is not None:
+            try:
+                self._tap.stop()
+            except Exception:
+                pass
+            self._tap = None
+            self._tap_host = None
+
+    def _compare_cached(self, force: bool = False) -> dict[str, str]:
+        if not self.host:
+            return {nm: "same" for nm in _store.list_profiles()}
+        now = time.monotonic()
+        ts, h, cmp_map = self._sync_cache
+        if not force and h == self.host and (now - ts) < 4.0:
+            return cmp_map
+        try:
+            cmp_map = compare_libraries(self._local, self.rt())
+        except Exception:
+            cmp_map = {}
+        self._sync_cache = (now, self.host, cmp_map)
+        return cmp_map
+
+    def app_state(self, refresh_sync: bool = False) -> dict:
+        rt = self.rt()
+        connected = True
+        err = ""
+        try:
+            tp = rt.transport()
+            if self.host and not tp.running and tp.error:
+                connected = False
+                err = tp.error
+            t_dict = {
+                "running": bool(tp.running),
+                "mode": (tp.running if isinstance(tp.running, str) and tp.running
+                         else ("corrected" if tp.playing else "stopped")),
+                "profile": tp.profile or "",
+                "volume_db": float(tp.volume_db) if tp.volume_db is not None else -20.0,
+                "headroom_db": float(tp.headroom_db or 0.0),
+                "clipped": int(tp.clipped or 0),
+                "error": tp.error or "",
+                "programme": tp.programme or {},
+                "capture_rms": list(tp.capture_rms or []),
+                "playback_peak": list(tp.playback_peak or []),
+            }
+            if not self.host and callable(self._state_overlay):
+                try:
+                    ov = self._state_overlay() or {}
+                    for k in ("mode", "profile", "volume_db", "headroom_db", "programme"):
+                        if ov.get(k) not in (None, ""):
+                            t_dict[k] = ov[k]
+                except Exception:
+                    pass
+        except Exception as e:
+            connected = False
+            err = str(e)
+            t_dict = {
+                "running": False, "mode": "stopped", "profile": "",
+                "volume_db": -20.0, "headroom_db": 0.0, "clipped": 0,
+                "error": err, "programme": {}, "capture_rms": [], "playback_peak": [],
+            }
+
+        cfg_dict = None
+        why = ""
+        out_devs: list[str] = []
+        if connected:
+            try:
+                cfg = rt.get_config()
+                if cfg is not None:
+                    cfg.normalise()
+                    why = cfg.why_not_configured() or ""
+                    out_devs = list(cfg.output_devices())
+                    cfg_dict = cfg.as_dict()
+            except Exception as e:
+                why = f"Could not load routing: {e}"
+
+        profiles = self.list_profiles(refresh_sync=refresh_sync)
+        return {
+            "host": self.host,
+            "host_label": self.host or self._host_label or "This computer",
+            "is_remote": bool(self.host),
+            "connected": connected,
+            "error": err,
+            "transport": t_dict,
+            "configured": bool(connected and cfg_dict is not None and not why),
+            "why_not_configured": why,
+            "output_devices": out_devs,
+            "profiles": profiles,
+            "measurements": _store.list_measurements(),
+            "targets": _targets.names(),
+            "layouts": _lay.keys(),
+        }
+
+    def list_profiles(self, refresh_sync: bool = False) -> list[dict]:
+        cmp_map = self._compare_cached(force=refresh_sync)
+        out = []
+        for nm in _store.list_profiles():
+            if nm.startswith("~"):
+                continue
+            meta = _read_profile_meta(nm)
+            stale, stale_files = _profile_freshness(meta)
+            real = str(meta.get("realization") or "fir")
+            latency = "0 ms" if real.startswith("parallel") else "FIR"
+            sync_state = cmp_map.get(nm, "same" if not self.host else "unknown")
+            ch_map = meta.get("channels")
+            n_ch = len(ch_map) if isinstance(ch_map, dict) else int(meta.get("n_channels") or meta.get("channels") or 0)
+            out.append({
+                "name": nm,
+                "target": str(meta.get("target") or "default"),
+                "realization": real,
+                "latency": latency,
+                "fs": int(meta.get("fs") or 48000),
+                "channels": n_ch,
+                "created": str(meta.get("created") or ""),
+                "source": str(meta.get("source") or ""),
+                "stale": stale,
+                "stale_files": stale_files,
+                "sync": sync_state,
+                "result": meta.get("result") or None,
+            })
+        return out
+
+    def profile_curves(self, name: str) -> dict:
+        meta = _read_profile_meta(name)
+        ba_out = None
+        ba = meta.get("ba")
+        if isinstance(ba, dict) and ba.get("f"):
+            ba_out = {
+                "before": _downsample_xy(ba["f"], ba.get("before", [])),
+                "after": _downsample_xy(ba["f"], ba.get("after", [])),
+                "target": _downsample_xy(ba["f"], ba.get("target", [])),
+            }
+        return {
+            "name": name,
+            "meta": meta,
+            "before_after": ba_out,
+            "fir_curve": _fir_curve(name),
+        }
+
+    def routing_get(self) -> dict:
+        rt = self.rt()
+        cfg = rt.get_config() or _hw.HardwareConfig.stereo()
+        cfg.normalise()
+        try:
+            cards = rt.cards() or {}
+        except Exception:
+            cards = {}
+        _ALSA_NOISE = {
+            "default", "sysdefault", "dmix", "lavrate", "samplerate",
+            "speex", "speexrate", "upmix", "vdownmix",
+        }
+        try:
+            import dataclasses
+            import re as _re
+            raw_devs = rt.devices() or []
+            devices = []
+            seen_ids: set[str] = set()
+            for d in raw_devs:
+                row = dataclasses.asdict(d) if dataclasses.is_dataclass(d) else dict(d)
+                row.setdefault("in", int(row.get("inputs", 0) or 0))
+                row.setdefault("out", int(row.get("outputs", 0) or 0))
+                nm = str(row.get("name") or "")
+                low = nm.lower()
+                # Hide ALSA software plugins and raw unnamed Loopback PCM halves
+                if low in _ALSA_NOISE or low.startswith("loopback: pcm"):
+                    continue
+                # Extract ALSA device id inside trailing parens for named receivers
+                # e.g. "TOSLINK (optical) (hw:Loopback2,1,1)" -> source_device="hw:Loopback2,1,1"
+                if row.get("source_label") and not row.get("source_device"):
+                    m = _re.search(r"\(((?:plug)?hw:[^)]+)\)\s*$", nm)
+                    if m:
+                        row["source_device"] = m.group(1)
+                dev_id = str(row.get("source_device") or nm)
+                if dev_id in seen_ids:
+                    continue
+                seen_ids.add(dev_id)
+                devices.append(row)
+        except Exception:
+            devices = []
+        try:
+            sources = rt.sources() or []
+        except Exception:
+            sources = []
+        sub = next((int(st.out) for st in cfg.strips if st.role == "sub"), None)
+        shown = _lay.infer(len(cfg.strips), sub is not None, 2 if sub is None else sub)
+        return {
+            "host": self.host,
+            "config": cfg.as_dict(),
+            "shown_layout": shown,
+            "cards": cards,
+            "devices": devices,
+            "sources": sources,
+            "problems": cfg.problems(),
+            "warnings": cfg.warnings(),
+            "why_not_configured": cfg.why_not_configured() or "",
+            "input_formats": [{"key": k, "label": t} for k, t in _lay.input_format_titles()],
+            "layouts": _lay.keys(),
+        }
+
+    def routing_put(self, cfg_dict: dict) -> dict:
+        cfg = _hw.HardwareConfig.from_dict(cfg_dict).normalise()
+        probs = cfg.problems()
+        if probs:
+            return {"ok": False, "error": probs[0], "problems": probs, "warnings": cfg.warnings()}
+        err = self.rt().put_config(cfg)
+        if err:
+            return {"ok": False, "error": err, "problems": [err], "warnings": cfg.warnings()}
+        return {"ok": True, "config": cfg.as_dict(), "problems": [], "warnings": cfg.warnings()}
+
+    def routing_preset(self, body: dict) -> dict:
+        """Build a draft HardwareConfig from a preset (does NOT save to appliance)."""
+        cur = body.get("config")
+        cfg = _hw.HardwareConfig.from_dict(cur) if cur else (self.rt().get_config() or _hw.HardwareConfig.stereo())
+        action = str(body.get("action") or "")
+        xo = float(body.get("crossover") or 80.0)
+        if action == "layout":
+            key = str(body.get("layout") or "2.1")
+            lay = _lay.get(key)
+            if lay is not None:
+                # Rebuild strips preserving existing device choices
+                old_dev = (cfg.output_devices() or [cfg.playback_device])[0] if (cfg.output_devices() or cfg.playback_device) else ""
+                strips = []
+                for idx, (nm, role) in enumerate(lay.channels):
+                    sends = [_hw.Send(input=idx, gain_db=0.0)]
+                    st = _hw.Strip(
+                        out=idx, name=nm, role=role, sends=sends,
+                        device=old_dev, device_channel=idx,
+                        lowpass=_hw.Crossover(freq=xo, order=4) if role == "sub" else None,
+                        highpass=_hw.Crossover(freq=xo, order=4) if (lay.has_sub and role != "sub") else None,
+                    )
+                    strips.append(st)
+                cfg.strips = strips
+                cfg.outputs = len(strips)
+                cfg.inputs = max(cfg.inputs, len(strips))
+        elif action == "bass_manage":
+            cfg.bass_manage_sub(crossover=xo)
+        elif action == "phantom_center":
+            on = bool(body.get("enabled", True))
+            fl, fr = cfg.strip(0), cfg.strip(1)
+            is_center = lambda s: (
+                s.out not in (0, 1)
+                and s.role != "sub"
+                and (
+                    (s.name or "").upper() in ("C", "FC", "CENTER", "CENTRE")
+                    or (len(s.sends) == 1 and s.sends[0].input == 2)
+                )
+            )
+            if fl is not None and fr is not None:
+                for st in (fl, fr):
+                    st.sends = [s for s in st.sends if s.input != 2]
+                    if on:
+                        st.sends.append(_hw.Send(2, -3.0))
+            if on:
+                # Phantom Center ON: unplug the physical Center speaker from the layout
+                cfg.strips = [s for s in cfg.strips if not is_center(s)]
+                cfg.outputs = len(cfg.strips)
+            else:
+                # Phantom Center OFF: restore a physical Center speaker on the first free DAC port
+                if not any(is_center(s) for s in cfg.strips) and cfg.inputs >= 3:
+                    used_chs = {int(s.device_channel) for s in cfg.strips if s.device_channel >= 0}
+                    free_ch = next((c for c in range(16) if c not in used_chs), len(cfg.strips))
+                    next_out = max((s.out for s in cfg.strips), default=-1) + 1
+                    old_dev = (cfg.output_devices() or [cfg.playback_device])[0] if (cfg.output_devices() or cfg.playback_device) else ""
+                    has_sub = any(s.role == "sub" for s in cfg.strips)
+                    cfg.strips.append(_hw.Strip(
+                        out=next_out, name="C", role="main",
+                        sends=[_hw.Send(input=2, gain_db=0.0)],
+                        device=old_dev, device_channel=free_ch,
+                        highpass=_hw.Crossover(freq=xo, order=4) if has_sub else None,
+                    ))
+                    cfg.outputs = len(cfg.strips)
+        elif action == "input_format":
+            cfg.assign_input_preset(str(body.get("format") or "7.1"))
+        cfg.normalise()
+        return {
+            "config": cfg.as_dict(),
+            "problems": cfg.problems(),
+            "warnings": cfg.warnings(),
+            "why_not_configured": cfg.why_not_configured() or "",
+        }
+
+    def live_telemetry(self) -> dict:
+        if not self.host and callable(self._live_provider):
+            return self._live_provider()
+        rt = self.rt()
+        tp = rt.transport()
+        spec_out = None
+        if self.host:
+            # Remote host: RemoteTap consumes /agent/live over HTTP without opening ALSA directly.
+            if self._tap is None or self._tap_host != self.host:
+                self._stop_tap()
+                try:
+                    tap = rt.spectrum("", 48000)
+                    if tap is not None:
+                        tap.start()
+                        self._tap = tap
+                        self._tap_host = self.host
+                except Exception:
+                    self._tap = None
+            if self._tap is not None:
+                try:
+                    self._tap.pump()
+                    b = self._tap.bands()
+                    if b is not None:
+                        f, unc = b
+                        spec_out = _downsample_xy(f, unc, n=120)
+                except Exception:
+                    pass
+        return {
+            "capture_rms": list(tp.capture_rms or []),
+            "playback_peak": list(tp.playback_peak or []),
+            "capture_db": float(tp.capture_db) if tp.capture_db is not None else -96.0,
+            "peak_db": float(tp.peak_db) if tp.peak_db is not None else -96.0,
+            "spectrum": spec_out,
+        }
+
+    def measurement_detail(self, name: str) -> dict:
+        positions, groups, _arrivals, fs, cal_path, _lat = _store.load_measurement(name)
+        curves = []
+        grid = np.geomspace(20.0, 20000.0, 220)
+        for gi, g in enumerate(groups):
+            irs = [pos[gi] for pos in positions if gi in pos and pos[gi] is not None]
+            if not irs:
+                continue
+            mags = []
+            for ir in irs:
+                nfft = 1 << 16
+                H = 20.0 * np.log10(np.abs(np.fft.rfft(np.asarray(ir, float), nfft)) + 1e-12)
+                f = np.fft.rfftfreq(nfft, 1.0 / fs)
+                mags.append(np.interp(grid, f, H))
+            avg = np.mean(mags, axis=0)
+            avg = avg - np.median(avg[(grid >= 200) & (grid <= 2000)])
+            sm = smooth_erb(grid, avg, "db")
+            lbl = f"Ch {g[0] + 1}" if isinstance(g, list) and len(g) == 1 else str(g)
+            curves.append({
+                "label": lbl,
+                "f": [round(float(x), 1) for x in grid],
+                "db": [round(float(x), 2) for x in sm],
+            })
+        findings = []
+        diag_summary = ""
+        try:
+            d = _diag.diagnose(positions, groups, fs)
+            diag_summary = str(getattr(d, "summary", "") or "")
+            for item in getattr(d, "findings", []) or []:
+                findings.append({
+                    "key": str(getattr(item, "key", "")),
+                    "title": str(getattr(item, "title", str(item))),
+                    "severity": str(getattr(item, "severity", "info")),
+                    "detail": str(getattr(item, "detail", "")),
+                    "fix": str(getattr(item, "fix", "")),
+                    "metric": float(getattr(item, "metric", 0.0) or 0.0),
+                })
+        except Exception:
+            pass
+        return {
+            "name": name,
+            "fs": int(fs),
+            "n_positions": len(positions),
+            "groups": [str(g) for g in groups],
+            "meta": {"cal_path": cal_path or ""},
+            "curves": curves,
+            "summary": diag_summary,
+            "findings": findings,
+        }
+
+    def start_design_job(self, body: dict) -> dict:
+        job_id = uuid.uuid4().hex[:10]
+        job = {"id": job_id, "status": "running", "progress": 0.0, "message": "Loading measurement...", "result": None, "error": ""}
+        self._jobs[job_id] = job
+
+        def _worker():
+            try:
+                meas_name = str(body.get("measurement") or "")
+                tgt_name = str(body.get("target") or "Harman")
+                strength = float(body.get("strength", 1.0))
+                max_boost = float(body.get("max_boost", 6.0))
+                realization = str(body.get("realization") or "parallel")
+                save_name = str(body.get("save_name") or "").strip()
+                push_to_pi = bool(body.get("push", False))
+
+                positions, groups, _arrivals, fs, _cal, _lat = _store.load_measurement(meas_name)
+                tgt_fn = _targets.target_fn(tgt_name) if tgt_name in _targets.TARGETS else default_target
+                corrs = {}
+                grid = np.geomspace(20.0, 20000.0, 220)
+                before_mags, after_mags = [], []
+
+                n_ch = len(groups)
+                for gi, g in enumerate(groups):
+                    job["progress"] = round(gi / max(1, n_ch), 2)
+                    job["message"] = f"Designing {g} ({gi + 1}/{n_ch})..."
+                    irs = [pos[gi] for pos in positions if gi in pos and pos[gi] is not None]
+                    if not irs:
+                        continue
+                    c = design_channel(
+                        irs, fs, target_fn=tgt_fn,
+                        max_boost_db=max_boost, strength=strength,
+                    )
+                    corrs[gi] = c
+                    if getattr(c, "freqs", None) is not None:
+                        if getattr(c, "meas_db", None) is not None:
+                            before_mags.append(np.interp(grid, c.freqs, c.meas_db))
+                        if getattr(c, "pred_db", None) is not None:
+                            after_mags.append(np.interp(grid, c.freqs, c.pred_db))
+
+                tgt_db = np.asarray(tgt_fn(grid), float)
+                ba = None
+                if before_mags and after_mags:
+                    b_avg = smooth_erb(grid, np.mean(before_mags, axis=0), "db")
+                    a_avg = smooth_erb(grid, np.mean(after_mags, axis=0), "db")
+                    ba = {
+                        "f": [round(float(x), 1) for x in grid],
+                        "before": [round(float(x), 2) for x in b_avg],
+                        "after": [round(float(x), 2) for x in a_avg],
+                        "target": [round(float(x), 2) for x in tgt_db],
+                    }
+
+                if save_name and corrs:
+                    job["message"] = f"Saving profile '{save_name}'..."
+                    from .gui_data import _code_stamp
+                    meta = {
+                        "fs": int(fs),
+                        "n_channels": len(corrs),
+                        "target": tgt_name,
+                        "strength": strength,
+                        "max_boost": max_boost,
+                        "realization": realization,
+                        "source": meas_name,
+                        "created": time.strftime("%Y-%m-%d"),
+                        "code_stamp": _code_stamp(),
+                        "ba": ba,
+                    }
+                    _store.save_profile(save_name, corrs, meta)
+                    self._sync_cache = (0.0, "", {})
+                    if push_to_pi and self.host:
+                        job["message"] = f"Sending '{save_name}' to {self.host}..."
+                        err = transfer(self._local, self.rt(), save_name, play=True)
+                        if err:
+                            job["error"] = f"Saved locally, but push failed: {err}"
+                        self._sync_cache = (0.0, "", {})
+
+                job["progress"] = 1.0
+                job["status"] = "done"
+                job["message"] = f"Saved '{save_name}'" if save_name else "Design complete"
+                job["result"] = {"before_after": ba, "saved": save_name, "channels": len(corrs)}
+            except Exception as e:
+                job["status"] = "error"
+                job["error"] = str(e)
+                job["message"] = f"Failed: {e}"
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"job_id": job_id}
+
+    # ---- Browser-driven Mic Measurement & Calibration Upload ----------------
+
+    def _cal_dir(self) -> Path:
+        d = Path(_store.home()) / "mic-cal"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def measure_setup(self) -> dict:
+        import dataclasses
+        rt = self.rt()
+        raw_devs = []
+        try:
+            raw_devs = rt.devices() or []
+        except Exception:
+            raw_devs = []
+        _ALSA_VIRTUAL = {
+            "default", "sysdefault", "lavrate", "samplerate", "speex",
+            "speexrate", "upmix", "vdownmix",
+        }
+        mics = []
+        for d in raw_devs:
+            row = dataclasses.asdict(d) if dataclasses.is_dataclass(d) else dict(d)
+            n_in = int(row.get("in", row.get("inputs", 0)) or 0)
+            nm = str(row.get("name") or "")
+            if n_in <= 0 or not nm:
+                continue
+            low = nm.lower()
+            if low in _ALSA_VIRTUAL or "loopback" in low or row.get("source_label"):
+                continue
+            mics.append({
+                "name": nm,
+                "in": n_in,
+                "is_umik": "umik" in low,
+            })
+        # Sort UMIK mics first
+        mics.sort(key=lambda m: (not m["is_umik"], m["name"].lower()))
+
+        cfg = None
+        speakers = []
+        try:
+            cfg = rt.get_config()
+            if cfg is not None:
+                cfg.normalise()
+                speakers = [
+                    {"out": st.out, "name": st.name, "role": st.role}
+                    for st in sorted(cfg.strips, key=lambda s: s.out)
+                    if st.measure
+                ]
+        except Exception:
+            pass
+
+        cal_dir = self._cal_dir()
+        cal_files = sorted(
+            [p.name for p in cal_dir.iterdir() if p.is_file() and p.suffix.lower() in (".txt", ".cal", ".frd")]
+        )
+        return {
+            "host_label": self.host or "This appliance",
+            "mics": mics,
+            "speakers": speakers,
+            "cal_files": cal_files,
+            "captured_positions": len(self._capture["positions"]),
+            "capture_groups": [str(g) for g in self._capture["groups"]],
+        }
+
+    def measure_upload_cal(self, filename: str, content: str) -> dict:
+        clean = Path(filename or "mic_cal.txt").name
+        if not clean or clean.startswith(".") or not clean.lower().endswith((".txt", ".cal", ".frd")):
+            return {"ok": False, "error": "Calibration file must be a .txt, .cal, or .frd file"}
+        if len(content) > 512_000:
+            return {"ok": False, "error": "Calibration file too large (>512 KB)"}
+        dest = self._cal_dir() / clean
+        dest.write_text(content, encoding="utf-8")
+        return {"ok": True, "filename": clean, "path": str(dest)}
+
+    def measure_clear(self) -> dict:
+        self._capture = {
+            "positions": [], "groups": [], "arrivals": {}, "fs": 48000,
+            "cal_path": "", "latency_s": None, "layout": "",
+        }
+        return {"ok": True, "captured_positions": 0}
+
+    def start_capture_job(self, body: dict) -> dict:
+        from . import plat as _plat
+        from .runtime import MeasureParams
+
+        job_id = uuid.uuid4().hex[:10]
+        job = {"id": job_id, "status": "running", "progress": 0.0, "message": "Preparing sweep...", "result": None, "error": ""}
+        self._jobs[job_id] = job
+
+        def _worker():
+            try:
+                rt = self.rt()
+                cfg = rt.get_config()
+                if cfg is None:
+                    raise RuntimeError("No speaker routing configured yet -- configure System Setup first.")
+                cfg.normalise()
+                in_dev = str(body.get("in_device") or "").strip()
+                if not in_dev:
+                    raise RuntimeError("Select a measurement microphone first.")
+                duration = float(body.get("duration") or 4.0)
+                fs = int(cfg.fs or 48000)
+                measured = sorted([st for st in cfg.strips if st.measure], key=lambda s: s.out)
+                if not measured:
+                    raise RuntimeError("No measurable output channels in current routing.")
+                groups = [[st.out] for st in measured]
+                out_dev = (cfg.output_devices() or [cfg.playback_device])[0] if (cfg.output_devices() or cfg.playback_device) else ""
+                through_engines = bool(self.host or _plat.IS_LINUX)
+
+                cal_name = str(body.get("cal_file") or "").strip()
+                cal_path = str(self._cal_dir() / Path(cal_name).name) if cal_name else ""
+                if cal_path and not os.path.isfile(cal_path):
+                    cal_path = ""
+
+                params = MeasureParams(
+                    out_device=out_dev,
+                    in_device=in_dev,
+                    n_channels=max(len(cfg.strips), cfg.outputs),
+                    groups=groups,
+                    fs=fs,
+                    duration=duration,
+                    ir_seconds=1.0,
+                    arrivals=True,
+                    through_engines=through_engines,
+                )
+                job["message"] = f"Sweeping {len(groups)} channel(s)..."
+                m_jid = rt.start_measure(params)
+                while True:
+                    st = rt.job(m_jid)
+                    job["progress"] = round(float(getattr(st, "progress", 0.0) or 0.0), 2)
+                    if getattr(st, "message", ""):
+                        job["message"] = st.message
+                    if st.status == "done":
+                        irs = st.irs or {}
+                        self._capture["positions"].append(irs)
+                        self._capture["groups"] = groups
+                        self._capture["fs"] = fs
+                        if st.arrivals:
+                            self._capture["arrivals"] = st.arrivals
+                        if st.latency_s is not None:
+                            self._capture["latency_s"] = st.latency_s
+                        self._capture["cal_path"] = cal_path
+                        sub = next((int(s.out) for s in cfg.strips if s.role == "sub"), None)
+                        self._capture["layout"] = _lay.infer(len(cfg.strips), sub is not None, 2 if sub is None else sub)
+                        job["progress"] = 1.0
+                        job["status"] = "done"
+                        job["message"] = f"Captured position {len(self._capture['positions'])}"
+                        job["result"] = {"captured_positions": len(self._capture["positions"])}
+                        return
+                    if st.status in ("error", "cancelled"):
+                        raise RuntimeError(st.error or f"Measurement {st.status}")
+                    time.sleep(0.25)
+            except Exception as e:
+                job["status"] = "error"
+                job["error"] = str(e)
+                job["message"] = f"Capture failed: {e}"
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"job_id": job_id}
+
+    def measure_save(self, body: dict) -> dict:
+        name = str(body.get("name") or "").strip()
+        if not name:
+            return {"ok": False, "error": "Enter a name for this measurement"}
+        if not self._capture["positions"]:
+            return {"ok": False, "error": "Capture at least one seat position first"}
+        _store.save_measurement(
+            name,
+            self._capture["positions"],
+            self._capture["groups"],
+            self._capture["arrivals"],
+            self._capture["fs"],
+            cal_path=self._capture["cal_path"] or None,
+            latency_s=self._capture["latency_s"],
+            layout=self._capture["layout"],
+        )
+        return {"ok": True, "name": name, "measurements": _store.list_measurements()}
+
+
+def handle_api_get(bridge: AppBridge, path: str, qs: dict) -> tuple[int, Any] | None:
+    if path == "/api/app/state":
+        return 200, bridge.app_state(refresh_sync=qs.get("refresh") == ["1"])
+    if path == "/api/app/discover":
+        from . import discover as _disc
+        return 200, {"agents": _disc.find_agents(timeout=2.0) or []}
+    if path == "/api/app/live":
+        return 200, bridge.live_telemetry()
+    if path == "/api/app/routing":
+        return 200, bridge.routing_get()
+    if path == "/api/app/profiles":
+        return 200, {"profiles": bridge.list_profiles(refresh_sync=qs.get("refresh") == ["1"])}
+    if path.startswith("/api/app/profiles/") and path.endswith("/curves"):
+        nm = urllib.parse.unquote(path[len("/api/app/profiles/"):-len("/curves")])
+        return 200, bridge.profile_curves(nm)
+    if path == "/api/app/measurements":
+        return 200, {"measurements": _store.list_measurements()}
+    if path.startswith("/api/app/measurements/"):
+        nm = urllib.parse.unquote(path[len("/api/app/measurements/"):])
+        return 200, bridge.measurement_detail(nm)
+    if path == "/api/app/measure/setup":
+        return 200, bridge.measure_setup()
+    if path.startswith("/api/app/jobs/"):
+        jid = path[len("/api/app/jobs/"):]
+        j = bridge._jobs.get(jid)
+        return (200, j) if j else (404, {"error": "not found"})
+    if path == "/api/app/measure/job":
+        return 200, bridge.rt().job() or {}
+    return None
+
+
+def handle_api_post(bridge: AppBridge, path: str, body: dict) -> tuple[int, Any] | None:
+    if path == "/api/app/host":
+        return 200, bridge.set_host(str(body.get("host") or ""))
+    if path == "/api/app/playback/mode":
+        mode = str(body.get("mode") or "corrected")
+        prof = str(body.get("profile") or "").strip()
+        rt = bridge.rt()
+        if mode == "stop":
+            res = rt.stop()
+        elif mode == "passthrough":
+            res = rt.passthrough()
+        elif prof:
+            res = rt.play(prof)
+        else:
+            tp = rt.transport()
+            res = rt.play(tp.profile) if tp.profile else "No profile selected"
+        err = res.error if hasattr(res, "error") else (str(res) if res else "")
+        return 200, {"ok": not err, "error": err or ""}
+    if path == "/api/app/playback/volume":
+        db = float(body.get("volume_db", -20.0))
+        res = bridge.rt().set_volume(db)
+        err = res.error if hasattr(res, "error") else (str(res) if res else "")
+        return 200, {"ok": not err, "error": err or ""}
+    if path == "/api/app/routing":
+        return 200, bridge.routing_put(body.get("config") or {})
+    if path == "/api/app/routing/preset":
+        return 200, bridge.routing_preset(body)
+    if path == "/api/app/routing/test":
+        res = bridge.rt().test_tone(int(body.get("out", 0)))
+        err = res.error if hasattr(res, "error") else (str(res) if res else "")
+        return 200, {"ok": not err, "error": err or ""}
+    if path == "/api/app/profiles/push":
+        nm = str(body.get("name") or "")
+        play = bool(body.get("play", True))
+        err = transfer(bridge._local, bridge.rt(), nm, play=play)
+        bridge._sync_cache = (0.0, "", {})
+        return 200, {"ok": not err, "error": err or "", "profiles": bridge.list_profiles(refresh_sync=True)}
+    if path == "/api/app/profiles/delete":
+        nm = str(body.get("name") or "")
+        _store.delete_profile(nm)
+        if body.get("on_remote") and bridge.host:
+            bridge.rt().delete_profile(nm)
+        bridge._sync_cache = (0.0, "", {})
+        return 200, {"ok": True, "profiles": bridge.list_profiles(refresh_sync=True)}
+    if path == "/api/app/design":
+        return 200, bridge.start_design_job(body)
+    if path == "/api/app/measure/cal":
+        return 200, bridge.measure_upload_cal(str(body.get("filename") or ""), str(body.get("content") or ""))
+    if path == "/api/app/measure/capture":
+        return 200, bridge.start_capture_job(body)
+    if path == "/api/app/measure/save":
+        return 200, bridge.measure_save(body)
+    if path == "/api/app/measure/clear":
+        return 200, bridge.measure_clear()
+    if path == "/api/app/measure/cancel":
+        bridge.rt().cancel()
+        return 200, {"ok": True}
+    return None
+
+
+def spa_asset(path: str) -> tuple[bytes, str] | None:
+    """Resolve a built SPA file from ui/dist, or None if ui/dist is absent."""
+    if not (_DIST_DIR / "index.html").is_file():
+        return None
+    rel = "index.html" if path in ("", "/") else path.lstrip("/")
+    fp = (_DIST_DIR / rel).resolve()
+    if not str(fp).startswith(str(_DIST_DIR.resolve())) or not fp.is_file():
+        if path.startswith("/assets/"):
+            return None
+        fp = _DIST_DIR / "index.html"
+    ctype = mimetypes.guess_type(str(fp))[0] or "application/octet-stream"
+    return fp.read_bytes(), ctype
+
+
+def _make_handler(bridge: AppBridge):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            return  # quiet by default
+
+        def _send_json(self, obj: Any, status: int = 200) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json(self) -> dict:
+            n = int(self.headers.get("Content-Length", "0") or 0)
+            if n <= 0:
+                return {}
+            return json.loads(self.rfile.read(n).decode("utf-8"))
+
+        def do_GET(self):
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
+            try:
+                res = handle_api_get(bridge, path, qs)
+                if res is not None:
+                    return self._send_json(res[1], res[0])
+            except Exception as e:
+                return self._send_json({"error": str(e)}, 500)
+
+            asset = spa_asset(path)
+            if asset is None:
+                return self._send_json({"error": "UI not built yet (run npm run build in ui/)"}, 404)
+            data, ctype = asset
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_POST(self):
+            path = urllib.parse.urlparse(self.path).path
+            try:
+                body = self._read_json()
+                res = handle_api_post(bridge, path, body)
+                if res is not None:
+                    return self._send_json(res[1], res[0])
+                return self._send_json({"error": f"unknown endpoint {path}"}, 404)
+            except Exception as e:
+                return self._send_json({"error": str(e)}, 500)
+
+    return Handler
+
+
+def run(host: str = "127.0.0.1", port: int = 8765, open_window: bool = True,
+        target: str | None = None) -> None:
+    bridge = AppBridge(initial_host=target)
+    srv = ThreadingHTTPServer((host, port), _make_handler(bridge))
+    url = f"http://{host}:{srv.server_address[1]}"
+    print(f"Antinode Web UI running at {url} (target: {bridge.host or 'local'})")
+    if open_window:
+        try:
+            import webview
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            webview.create_window(
+                "Antinode",
+                url,
+                width=1320,
+                height=880,
+                min_size=(1024, 680),
+                background_color="#0C0D0F",
+            )
+            webview.start()
+            srv.shutdown()
+            return
+        except ImportError:
+            threading.Timer(0.4, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        bridge._stop_tap()
+        srv.server_close()
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Antinode Modern Web/Desktop UI")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--target", default=None, help="Initial audio engine host (blank for local)")
+    ap.add_argument("--no-open", action="store_true", help="Do not auto-open browser/window")
+    args = ap.parse_args()
+    run(host=args.host, port=args.port, open_window=not args.no_open, target=args.target)
+
+
+if __name__ == "__main__":
+    main()
