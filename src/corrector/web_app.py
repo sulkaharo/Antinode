@@ -1510,8 +1510,13 @@ class AppBridge:
             elif shift < 0:
                 rec = np.concatenate([np.zeros(-shift), rec])
 
-            rec, _ppm = correct_clock_drift(rec, sweep, sched)
-            irs, arrivals = extract_scheduled(rec, sweep, sched, ir_seconds=1.0, return_arrivals=True)
+            rec, _ppm = correct_clock_drift(rec, sched, sweep)
+            length = int(sess["params"].ir_seconds * fs)
+            pre = int(5.0e-3 * fs)
+            irs, raw_arrivals = extract_scheduled(
+                rec, sched, sweep, length=length, pre=pre, return_arrivals=True,
+            )
+            arrivals = {gi: raw_arrivals[gi] - sched.starts[gi] for gi in raw_arrivals}
 
             self._capture["positions"].append(irs)
             self._capture["groups"] = sess["groups"]

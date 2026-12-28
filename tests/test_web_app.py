@@ -167,3 +167,55 @@ def test_browser_level_upload_ladder_trims_and_excitation_handoff():
     by_out = {c["out"]: c for c in res2["channels"]}
     assert by_out[1]["trim_db"] < -4.0
     assert abs(cfg.strip(1).gain_db - by_out[1]["trim_db"]) < 0.2
+
+
+def test_browser_capture_upload_deconvolves_and_subtracts_schedule_starts():
+    """Regression: browser_capture_upload must pass (rec, sched, sweep) and subtract sched.starts from arrivals."""
+    import base64
+    import threading
+    import numpy as np
+    from corrector.runtime import MeasureParams
+    from corrector.sweep import make_sweep, staggered_excitation
+
+    fs = 48000
+    cfg = hw.HardwareConfig.from_dict(
+        AppBridge(initial_host="").routing_preset({"action": "layout", "layout": "2.0"})["config"]
+    )
+    groups = [[0], [1], [2]]
+    params = MeasureParams(
+        out_device="", in_device="browser", n_channels=3, groups=groups,
+        fs=fs, duration=1.0, ir_seconds=0.5, arrivals=True, through_engines=False,
+    )
+    sweep = make_sweep(duration=params.duration, fs=fs, f2=params.usable_f2())
+    sched = staggered_excitation(sweep, params.n_channels, params.groups)
+
+    # Synthesize a room recording with a 100-sample trigger delay and 20-sample extra delay on ch 1
+    buf = sched.buffer
+    mono = np.zeros(len(buf) + 400, dtype=np.float64)
+    mono[100:100 + len(buf)] += 0.3 * buf[:, 0]
+    mono[120:120 + len(buf)] += 0.3 * buf[:, 1]
+    mono[100:100 + len(buf)] += 0.3 * buf[:, 2]
+
+    done_th = threading.Thread(target=lambda: None)
+    done_th.start()
+    done_th.join()
+
+    b = AppBridge(initial_host="")
+    b._browser_cap = {
+        "params": params, "groups": groups, "fs": fs, "cal_path": "",
+        "prepared": False, "on_pi_direct": False, "thread": done_th,
+        "play_err": {"e": ""}, "cfg": cfg, "sweep": sweep, "sched": sched,
+    }
+    pcm_b64 = base64.b64encode(mono.astype("<f4").tobytes()).decode("ascii")
+    res = b.browser_capture_upload({"pcm_b64": pcm_b64, "sample_rate": fs})
+    assert res["ok"] is True, res
+    assert res["captured_positions"] == 1
+    assert len(b._capture["positions"]) == 1
+    irs = b._capture["positions"][0]
+    assert set(irs.keys()) == {0, 1, 2}
+    assert len(irs[0]) == int(params.ir_seconds * fs)
+    arr = b._capture["arrivals"]
+    assert 0 in arr and 1 in arr and 2 in arr
+    # Relative arrival between ch 1 and ch 0 should be ~20 samples, NOT ~1 second of stagger
+    assert abs((arr[1] - arr[0]) - 20) <= 2
+    assert abs(arr[2] - arr[0]) <= 2
