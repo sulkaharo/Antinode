@@ -1429,6 +1429,37 @@ class AppBridge:
             "target": tgt_name,
             "fs": fs,
         }
+        try:
+            tp = self.rt().transport()
+            vdir = Path(_store.home()) / "verify"
+            vdir.mkdir(parents=True, exist_ok=True)
+            snap = {
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "profile": str(getattr(tp, "profile", "") or ""),
+                "mode": str(getattr(tp, "mode", "") or ""),
+                "target": tgt_name,
+                "fs": int(fs),
+                "groups": groups,
+                "cal_path": cal_path,
+                "cal_loaded": scored.get("cal_loaded"),
+                "dev_target": dev_target,
+                "dev_sum": scored["dev_sum"],
+                "residual": scored["residual"],
+                "verdict": scored["verdict"],
+                "avg_bands": scored.get("avg_bands"),
+                "sum_bands": scored.get("sum_bands"),
+                "per_channel": scored.get("per_channel"),
+                "curve": scored["curve"],
+            }
+            (vdir / "last_verify.json").write_text(json.dumps(snap, indent=2), encoding="utf-8")
+            print(
+                f"  verify: profile={snap['profile']!r} mode={snap['mode']} cal={snap['cal_loaded']} "
+                f"dev_target={dev_target} dev_sum={scored['dev_sum']} residual={scored['residual']} "
+                f"120Hz={(scored.get('avg_bands') or {}).get('120')}",
+                flush=True,
+            )
+        except Exception:
+            pass
         return {
             "ok": True,
             "dev_target": dev_target,

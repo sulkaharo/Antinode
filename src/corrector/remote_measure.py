@@ -495,10 +495,13 @@ def measure_prepare(_params: dict | None = None) -> dict:
         _fs, _oc, _ic = passthrough_params(_out)
         strips = cfg.strips if getattr(cfg, "enabled", False) else None
         if want_corr and prev_corr:
+            print(f"  measure_prepare: preserving {len(prev_corr)} corrected FIRs on bus", flush=True)
             PLAY.primary.start("corrected", _fs, _oc, prev_corr, STATE.capture, _out,
                                makeup_db=prev_makeup, lf_modes=prev_lf,
                                in_channels=_ic, strips=strips, cap_sections=prev_caps)
         else:
+            if want_corr:
+                print("  measure_prepare: WARNING include_correction=True but PLAY.corrections() was empty!", flush=True)
             PLAY.primary.start("passthrough", _fs, _oc, {}, STATE.capture, _out,
                                in_channels=_ic, strips=strips)
         _restore_volume()

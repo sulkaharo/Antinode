@@ -320,31 +320,47 @@ def score_verification(
 
     nfft = 1 << 16
     grid = np.geomspace(20.0, 20000.0, 220)
+    probe_bands = (30, 50, 80, 120, 200, 400, 800, 1500, 3000, 6000, 10000, 15000)
+
+    def _band_sample(freqs_arr: np.ndarray, db_arr: np.ndarray) -> dict[str, float]:
+        return {
+            str(b): round(float(db_arr[int(np.argmin(np.abs(freqs_arr - b)))]), 2)
+            for b in probe_bands
+        }
+
     achieved_by_ch: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    per_channel: dict[str, dict[str, Any]] = {}
     devs, resid = [], []
     sum_curve = None
     sum_dev = None
+    sum_bands = None
 
     for gi, ir in irs.items():
         if gi >= len(groups) or ir is None:
             continue
         g = groups[gi]
         is_sum = len(g) > 1
+        ir_arr = np.asarray(ir, float)
+        ir_peak_db = round(float(20.0 * np.log10(max(float(np.max(np.abs(ir_arr))) if ir_arr.size else 0.0, 1e-12))), 1)
         f, db, _ = spatial_stats([ir], fs, nfft)
         if cal is not None:
             db = cal.correct_magnitude_db(f, db)
-        db = db - reference_level(f, db)
+        ref_db = float(reference_level(f, db))
+        db = db - ref_db
         m = f > 0
         fm = f[m]
         db_s = smooth_variable_octave(fm, db[m], frac_lo=12.0, frac_hi=3.0, f_hi=2000.0, domain="db")
         if is_sum:
             sum_dev = round(float(deviation_db(fm, db_s, tgt_fn)), 2)
             sum_curve = smooth_erb(grid, np.interp(grid, fm, db_s), "db")
+            sum_bands = _band_sample(grid, sum_curve)
             continue
         ch = int(g[0])
         achieved_by_ch[ch] = (fm, db_s)
+        ch_dev = round(float(deviation_db(fm, db_s, tgt_fn)), 2)
         if roles.get(ch) != "sub":
-            devs.append(deviation_db(fm, db_s, tgt_fn))
+            devs.append(ch_dev)
+        ch_resid = None
         if ch in corrs and getattr(corrs[ch], "predicted_db", None) is not None:
             cf = np.asarray(corrs[ch].freqs, float)
             pred = np.interp(fm, cf, np.asarray(corrs[ch].predicted_db, float))
@@ -354,7 +370,16 @@ def score_verification(
                 r = r - np.median(r[mid])
             mb = (fm >= 40) & (fm <= 16000)
             if mb.any():
-                resid.append(float(np.sqrt(np.mean(r[mb] ** 2))))
+                ch_resid = round(float(np.sqrt(np.mean(r[mb] ** 2))), 2)
+                resid.append(ch_resid)
+        per_channel[str(ch)] = {
+            "role": roles.get(ch, "main"),
+            "ir_peak_db": ir_peak_db,
+            "ref_db": round(ref_db, 2),
+            "dev_target": ch_dev,
+            "residual": ch_resid,
+            "bands": _band_sample(fm, db_s),
+        }
 
     dev_target = round(float(np.mean(devs)), 2) if devs else None
     residual = round(float(np.mean(resid)), 2) if resid else None
@@ -381,6 +406,10 @@ def score_verification(
         "dev_sum": sum_dev,
         "residual": residual,
         "verdict": verdict,
+        "cal_loaded": cal is not None,
+        "per_channel": per_channel,
+        "sum_bands": sum_bands,
+        "avg_bands": _band_sample(grid, ach_avg) if ach_avg is not None else None,
         "curve": {
             "f": [round(float(x), 1) for x in grid],
             "achieved": [round(float(x), 2) for x in ach_avg] if ach_avg is not None else None,
