@@ -703,6 +703,32 @@ class AppBridge:
         }
         return {"ok": True, "captured_positions": 0}
 
+    def test_tone(self, body: dict) -> str:
+        rt = self.rt()
+        cfg = rt.get_config()
+        out_idx = int(body.get("out", 0))
+        dev = str(body.get("device") or "")
+        hw_ch = body.get("device_channel")
+        fs = int((cfg.fs if cfg else 48000) or 48000)
+        n_ch = 2
+        if cfg is not None:
+            cfg.normalise()
+            st = next((s for s in cfg.strips if int(s.out) == out_idx), None)
+            if not dev:
+                dev = (st.device if st and st.device else "") or cfg.playback_device or ""
+            if hw_ch is None:
+                hw_ch = int(st.device_channel) if (st and st.device_channel >= 0) else out_idx
+            max_ch = max(
+                [int(hw_ch)] + [int(s.device_channel) for s in cfg.strips if s.device_channel >= 0]
+            )
+            n_ch = max(2, max_ch + 1)
+        else:
+            hw_ch = int(hw_ch) if hw_ch is not None else out_idx
+            n_ch = max(2, hw_ch + 1)
+        if not dev:
+            return "No output device configured for this channel."
+        return rt.test_tone(dev, int(n_ch), int(hw_ch), fs=fs)
+
     def start_capture_job(self, body: dict) -> dict:
         from . import plat as _plat
         from .runtime import MeasureParams
@@ -897,8 +923,7 @@ def handle_api_post(bridge: AppBridge, path: str, body: dict) -> tuple[int, Any]
     if path == "/api/app/routing/preset":
         return 200, bridge.routing_preset(body)
     if path == "/api/app/routing/test":
-        res = bridge.rt().test_tone(int(body.get("out", 0)))
-        err = res.error if hasattr(res, "error") else (str(res) if res else "")
+        err = bridge.test_tone(body)
         return 200, {"ok": not err, "error": err or ""}
     if path == "/api/app/profiles/push":
         nm = str(body.get("name") or "")

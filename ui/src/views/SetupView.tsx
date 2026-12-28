@@ -656,7 +656,13 @@ export function SetupView({ hostLabel, onSaved }: Props) {
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
-                    onClick={() => api.testTone(selectedStrip.out)}
+                    onClick={() =>
+                      api.testTone(
+                        selectedStrip.out,
+                        selectedStrip.device,
+                        selectedStrip.device_channel
+                      )
+                    }
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] border border-[#262930] bg-[#0F1114] hover:border-[#D4A359]/60 text-[#ECEAE4] cursor-pointer"
                   >
                     <Volume2 className="w-3.5 h-3.5 text-[#D4A359]" /> Test

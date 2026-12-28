@@ -61,10 +61,10 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) }
     ),
 
-  testTone: (out: number) =>
+  testTone: (out: number, device?: string, device_channel?: number) =>
     req<{ ok: boolean; error: string }>('/api/app/routing/test', {
       method: 'POST',
-      body: JSON.stringify({ out }),
+      body: JSON.stringify({ out, device, device_channel }),
     }),
 
   getProfileCurves: (name: string) =>

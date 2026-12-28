@@ -735,9 +735,49 @@ class Handler(BaseHTTPRequestHandler):
                 # desktop. New clients use the job endpoints above.
                 return self._send(200, _agent_measure(b))
             if path == "/agent/test":
+                dev = str(b.get("device") or "")
+                n_ch = int(b.get("n_channels") or 2)
+                ch = int(b.get("channel") or 0)
+                fs = int(b.get("fs") or 48000)
+                if plat.IS_LINUX and dev:
+                    import subprocess, tempfile, wave
+                    import numpy as np
+                    from .sweep import make_sweep
+                    was_playing = bool(PLAY.primary.running())
+                    if was_playing:
+                        PLAY.stop()
+                    try:
+                        # Even channel count on shared-DAI cards (e.g. 8xOUT)
+                        n_play = max(2, n_ch + (n_ch % 2), ch + 1 + ((ch + 1) % 2))
+                        x = make_sweep(f1=40, f2=12_000, duration=0.9, fs=fs, amplitude=0.3).excitation
+                        buf = np.zeros((len(x), n_play), dtype=np.float32)
+                        buf[:, ch] = x
+                        pcm = (np.clip(buf, -1.0, 1.0) * 32767).astype("<i2")
+                        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fh:
+                            wpath = fh.name
+                        try:
+                            with wave.open(wpath, "wb") as w:
+                                w.setnchannels(int(n_play))
+                                w.setsampwidth(2)
+                                w.setframerate(int(fs))
+                                w.writeframes(pcm.tobytes())
+                            aplay_dev = dev.replace("hw:", "plughw:", 1) if dev.startswith("hw:") else dev
+                            r = subprocess.run(["aplay", "-q", "-D", aplay_dev, wpath],
+                                               capture_output=True, text=True, timeout=10.0)
+                            if r.returncode != 0:
+                                err = (r.stderr or r.stdout).strip()[:300]
+                                return self._send(200, {"ok": False, "error": f"aplay failed: {err}"})
+                        finally:
+                            try:
+                                os.unlink(wpath)
+                            except OSError:
+                                pass
+                    finally:
+                        if was_playing:
+                            _resume_playback()
+                    return self._send(200, {"ok": True})
                 from .measure import play_channel
-                play_channel(b["device"], b.get("n_channels", 2), b.get("channel", 0),
-                             fs=b.get("fs", 48000))
+                play_channel(dev, n_ch, ch, fs=fs)
                 return self._send(200, {"ok": True})
             if path == "/api/play":
                 if not b.get("profile"):
