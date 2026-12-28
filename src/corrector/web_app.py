@@ -585,24 +585,155 @@ class AppBridge:
                 save_name = str(body.get("save_name") or "").strip()
                 push_to_pi = bool(body.get("push", False))
 
-                positions, groups, _arrivals, fs, _cal, _lat = _store.load_measurement(meas_name)
+                positions, groups, arrivals, fs, cal_path, _lat = _store.load_measurement(meas_name)
                 tgt_fn = _targets.target_fn(tgt_name) if tgt_name in _targets.TARGETS else default_target
+
+                # 1. Load microphone calibration if saved with the measurement
+                cal = None
+                if cal_path and os.path.isfile(cal_path):
+                    try:
+                        from .measure import load_calibration
+                        cal = load_calibration(cal_path)
+                    except Exception:
+                        cal = None
+
+                # Map group index -> logical channel id and gather per-channel IR lists
+                ch_to_irs: dict[int, list] = {}
+                for gi, g in enumerate(groups):
+                    ch = int(g[0]) if isinstance(g, (list, tuple)) and g else int(gi)
+                    irs = [pos[gi] for pos in positions if gi in pos and pos[gi] is not None]
+                    if irs:
+                        ch_to_irs[ch] = irs
+                chans = sorted(ch_to_irs)
+
+                # Identify speaker roles/names from current routing if available
+                rt_cfg = None
+                try:
+                    rt_cfg = self.rt().get_config()
+                    if rt_cfg is not None:
+                        rt_cfg.normalise()
+                except Exception:
+                    rt_cfg = None
+                role_by_ch = {int(s.out): str(s.role) for s in rt_cfg.strips} if rt_cfg else {}
+                name_by_ch = {int(s.out): str(s.name).upper() for s in rt_cfg.strips} if rt_cfg else {}
+
+                # 2. Common-pole modal decay control (CAP biquads)
+                cap_by_ch: dict[int, list] = {}
+                mask_by_ch: dict[int, Any] = {}
+                mode_freqs = None
+                t60_hint = 0.45
+                try:
+                    from .modal import cap_no_boost_mask, cap_sections, common_poles
+                    job["message"] = "Analysing room modes (CAP)..."
+                    modes = common_poles(ch_to_irs, fs)
+                    if modes:
+                        mode_freqs = [m.f_hz for m in modes]
+                        t60_hint = max(float(np.median([m.t60_s for m in modes])), 0.15)
+                        for ch in chans:
+                            secs = cap_sections(modes, ch, fs)
+                            if secs:
+                                cap_by_ch[ch] = secs
+                                mask_by_ch[ch] = cap_no_boost_mask(secs, fs, 1 << 16)
+                except Exception:
+                    cap_by_ch, mask_by_ch = {}, {}
+
+                def _cap_sos(ch: int):
+                    secs = cap_by_ch.get(ch)
+                    if not secs:
+                        return None
+                    return np.asarray(
+                        [[s["b0"], s["b1"], s["b2"], 1.0, s["a1"], s["a2"]] for s in secs],
+                        dtype=float,
+                    )
+
+                # 3. Per-channel design (Fixed-Pole Parallel 0 ms default, or Mixed-Phase FIR)
                 corrs = {}
+                n_ch = len(chans)
+                for idx, ch in enumerate(chans):
+                    job["progress"] = round(idx / max(1, n_ch + 1), 2)
+                    lbl = name_by_ch.get(ch) or f"Ch {ch + 1}"
+                    job["message"] = f"Designing {lbl} ({idx + 1}/{n_ch})..."
+                    irs = ch_to_irs[ch]
+                    if realization in ("parallel", "parallel-phase"):
+                        from .parallel import design_channel_parallel
+                        c = design_channel_parallel(
+                            irs, fs, target_fn=tgt_fn, taps=16384, cal=cal,
+                            max_boost_db=max_boost, protect_f=35.0,
+                            mode_freqs=mode_freqs, t60_hint=t60_hint,
+                            prefilter_sos=_cap_sos(ch),
+                            no_boost_mask=mask_by_ch.get(ch),
+                            strength=strength,
+                        )
+                    else:
+                        c = design_channel(
+                            irs, fs, taps=16384, cal=cal, target_fn=tgt_fn,
+                            max_boost_db=max_boost, strength=strength,
+                            prefilter_sos=_cap_sos(ch),
+                            no_boost_mask=mask_by_ch.get(ch),
+                        )
+                    corrs[ch] = c
+
+                # 4. Multichannel coherence: symmetric pairs, L-C-R matching, ITD & XO all-pass
+                job["message"] = "Matching pairs, L-C-R & phase..."
+                from .export import inter_channel_align
+                try:
+                    from .design import (
+                        align_crossover_phase, align_interaural_phase,
+                        match_channel_group, match_channel_pair,
+                    )
+                    if {0, 1} <= set(corrs):
+                        corrs = match_channel_pair(
+                            corrs, left=0, right=1, max_boost_db=max_boost,
+                            no_boost_mask=mask_by_ch or None,
+                        )
+                        # L-C-R front-stage ERB timbre matching (>80 Hz, never include sub)
+                        c_ch = next(
+                            (ch for ch in corrs if ch not in (0, 1)
+                             and role_by_ch.get(ch) != "sub"
+                             and name_by_ch.get(ch) in ("C", "FC", "CENTER", "CENTRE")),
+                            None,
+                        )
+                        if c_ch is not None:
+                            corrs = match_channel_group(
+                                corrs, (0, 1, c_ch), f_lo=80.0, max_boost_db=max_boost,
+                                no_boost_mask=mask_by_ch or None,
+                            )
+                        # Symmetric surround pairs (RL/RR, SL/SR)
+                        for pair_names in (("RL", "RR"), ("SL", "SR")):
+                            l_ch = next((ch for ch in corrs if name_by_ch.get(ch) == pair_names[0]), None)
+                            r_ch = next((ch for ch in corrs if name_by_ch.get(ch) == pair_names[1]), None)
+                            if l_ch is not None and r_ch is not None:
+                                corrs = match_channel_pair(
+                                    corrs, left=l_ch, right=r_ch, max_boost_db=max_boost,
+                                    no_boost_mask=mask_by_ch or None,
+                                )
+                        corrs = align_interaural_phase(corrs, left=0, right=1, max_latency_ms=2.0)
+                    # Subwoofer-to-mains crossover phase alignment
+                    sub_ch = next((ch for ch in corrs if role_by_ch.get(ch) == "sub"), None)
+                    if sub_ch is not None and {0, 1} <= set(ch_to_irs):
+                        _, dlys0 = inter_channel_align(corrs, fs, arrivals or None)
+                        xo_hz = 80.0
+                        if rt_cfg is not None:
+                            st_sub = rt_cfg.strip(sub_ch)
+                            if st_sub and st_sub.lowpass:
+                                xo_hz = float(st_sub.lowpass.freq or 80.0)
+                        corrs = align_crossover_phase(
+                            corrs, main_channels=(0, 1), sub_channel=sub_ch,
+                            irs_by_ch=ch_to_irs, fs=fs, crossover_hz=xo_hz,
+                            delays_ms=dlys0, max_latency_ms=2.0,
+                        )
+                except Exception:
+                    pass
+
+                # 5. Inter-channel level trims & arrival delays
+                _gains, delays = inter_channel_align(corrs, fs, arrivals or None)
+
+                # Build Before/After/Target preview averaged across non-sub channels (or all if only sub)
                 grid = np.geomspace(20.0, 20000.0, 220)
                 before_mags, after_mags = [], []
-
-                n_ch = len(groups)
-                for gi, g in enumerate(groups):
-                    job["progress"] = round(gi / max(1, n_ch), 2)
-                    job["message"] = f"Designing {g} ({gi + 1}/{n_ch})..."
-                    irs = [pos[gi] for pos in positions if gi in pos and pos[gi] is not None]
-                    if not irs:
-                        continue
-                    c = design_channel(
-                        irs, fs, target_fn=tgt_fn,
-                        max_boost_db=max_boost, strength=strength,
-                    )
-                    corrs[gi] = c
+                plot_chans = [ch for ch in corrs if role_by_ch.get(ch) != "sub"] or list(corrs)
+                for ch in plot_chans:
+                    c = corrs[ch]
                     if getattr(c, "freqs", None) is not None:
                         if getattr(c, "measured_db", None) is not None:
                             before_mags.append(np.interp(grid, c.freqs, c.measured_db))
@@ -634,6 +765,8 @@ class AppBridge:
                         "source": meas_name,
                         "created": time.strftime("%Y-%m-%d"),
                         "code_stamp": _code_stamp(),
+                        "delays": {str(k): round(float(v), 3) for k, v in (delays or {}).items()},
+                        "cap": {str(k): v for k, v in cap_by_ch.items()},
                         "ba": ba,
                     }
                     _store.save_profile(save_name, corrs, meta)

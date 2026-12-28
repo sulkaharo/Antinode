@@ -20,8 +20,8 @@ Two rules that go with it:
 * `gui_workers.py` -- 2204 lines
 * `remote.py` -- 1430 lines
 * `design.py` -- 1403 lines
+* `web_app.py` -- 1370 lines
 * `gui_feat_routing.py` -- 1289 lines
-* `web_app.py` -- 1237 lines
 * `export.py` -- 1215 lines
 * `parallel.py` -- 1148 lines
 * `hardware.py` -- 1025 lines
@@ -172,7 +172,7 @@ Export designed corrections as FIR wavs + a CamillaDSP configuration.
 
 `build_config`, `write_fir`, `save_corrections`, `save_lf_firs`, `enforce_rate_adjust`, `program_gain_db`, `headroom_volumes`, `inter_channel_align`, `build_device_config`, `write_config`, `export_fir_wav`, `export_equalizer_apo`, `enable_resampling`, `config_problems`
 
-### `feeder.py` (565 lines)
+### `feeder.py` (577 lines)
 
 Get the program onto the bus, whatever the program happens to be.
 
@@ -576,7 +576,7 @@ Closing the loop: measure the corrected system, and let what it says change the 
 
 `deviation_db`, `Alignment`, `align_crossover`, `Pass`, `Run`, `decide`
 
-### `web_app.py` (1237 lines)
+### `web_app.py` (1370 lines)
 
 Clean local web backend (BFF) for the modern Antinode Web/Desktop UI.
 

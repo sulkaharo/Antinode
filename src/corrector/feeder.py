@@ -268,13 +268,25 @@ def sources(capture_device: str, now: float | None = None) -> list:
         out.append(arbiter.Source(name=name, kind=kind, device=read, active=live,
                                   since=_ACTIVE_SINCE.get(name, 0.0)))
     hw = wanted(capture_device)
+    if analog_tap_open:
+        # In analog direct, the engine's pipe tee holds the ADC card exclusively and copies it
+        # onto ANALOG_TAP_READ. Use that tap cable as the hardware fallback even when hardware.json
+        # names the ADC card as capture_device (trying to open hw:sndrpihifiberry directly would
+        # fail with EBUSY and leave the bus, spectrum tap, and touch display dark).
+        analog_a = _dev.address(_direct.analog_device() or "")
+        hw_a = _dev.address(hw) if hw else None
+        same_card = bool(
+            analog_a and hw_a
+            and (analog_a.card_id or analog_a.card) == (hw_a.card_id or hw_a.card)
+        )
+        if not hw or same_card:
+            out.append(arbiter.Source(name="Analog (ADC)", kind="hardware",
+                                      device=ANALOG_TAP_READ))
+            return out
     if hw:
         label = _dev.address(hw)
         out.append(arbiter.Source(name=(label.card_id if label else hw) or hw,
                                   kind="hardware", device=hw))
-    elif analog_tap_open:
-        out.append(arbiter.Source(name="Analog (ADC)", kind="hardware",
-                                  device=ANALOG_TAP_READ))
     return out
 
 
