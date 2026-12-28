@@ -172,7 +172,7 @@ class AppBridge:
         self._live_tp_refreshing: bool = False
         self._capture: dict[str, Any] = {
             "positions": [], "groups": [], "arrivals": {}, "fs": 48000,
-            "cal_path": "", "latency_s": None, "layout": "",
+            "cal_path": "", "latency_s": None, "layout": "", "excitation_dbfs": None,
         }
         self._browser_cap: dict[str, Any] | None = None
         self._browser_lvl: dict[str, Any] | None = None
@@ -910,9 +910,31 @@ class AppBridge:
     def measure_clear(self) -> dict:
         self._capture = {
             "positions": [], "groups": [], "arrivals": {}, "fs": 48000,
-            "cal_path": "", "latency_s": None, "layout": "",
+            "cal_path": "", "latency_s": None, "layout": "", "excitation_dbfs": None,
         }
         return {"ok": True, "captured_positions": 0}
+
+    @staticmethod
+    def _apply_level_trims(rt, cfg, trims: dict) -> str:
+        """Apply per-speaker level-match trims to the routing's strips and persist."""
+        if not trims:
+            return ""
+        changed = False
+        for ch, g in trims.items():
+            st = cfg.strip(int(ch))
+            if st is not None and abs(float(g)) > 0.05:
+                st.gain_db = round(float(st.gain_db) + float(g), 2)
+                changed = True
+        if not changed:
+            return ""
+        return rt.put_config(cfg) or ""
+
+    @staticmethod
+    def _sweep_level_for_probe(probe_dbfs: float | None) -> float | None:
+        if probe_dbfs is None:
+            return None
+        from .gui_workers import sweep_level_dbfs
+        return round(float(sweep_level_dbfs(float(probe_dbfs))), 1)
 
     def test_tone(self, body: dict) -> str:
         rt = self.rt()
@@ -998,13 +1020,21 @@ class AppBridge:
                 poller = threading.Thread(target=_poll, daemon=True)
                 poller.start()
                 try:
-                    res = level_match(rt, cfg, in_dev, fs=fs, seconds=1.2, apply=None, monitor=mon)
+                    res = level_match(
+                        rt, cfg, in_dev, fs=fs, seconds=1.2,
+                        apply=lambda trims: self._apply_level_trims(rt, cfg, trims),
+                        monitor=mon,
+                    )
                 finally:
                     done_ev.set()
                     poller.join(timeout=1.0)
 
                 if res.get("error"):
                     raise RuntimeError(str(res["error"]))
+                probe_dbfs = res.get("probe_dbfs")
+                exc_dbfs = self._sweep_level_for_probe(probe_dbfs)
+                if exc_dbfs is not None:
+                    self._capture["excitation_dbfs"] = exc_dbfs
                 levels = res.get("levels_db") or {}
                 snrs = res.get("snr_db") or {}
                 trims = res.get("trims_db") or {}
@@ -1022,8 +1052,16 @@ class AppBridge:
                     })
                 job["progress"] = 1.0
                 job["status"] = "done"
-                job["message"] = f"Level check complete ({len(channels)} speakers)"
-                job["result"] = {"channels": channels}
+                job["message"] = (
+                    f"Levels matched ({len(channels)} speakers"
+                    + (f", sweep {exc_dbfs:+.0f} dBFS" if exc_dbfs is not None else "")
+                    + ")"
+                )
+                job["result"] = {
+                    "channels": channels,
+                    "excitation_dbfs": exc_dbfs,
+                    "applied": True,
+                }
             except Exception as e:
                 job["status"] = "error"
                 job["error"] = str(e)
@@ -1080,6 +1118,7 @@ class AppBridge:
                     ir_seconds=1.0,
                     arrivals=True,
                     through_engines=through_engines,
+                    excitation_dbfs=self._capture.get("excitation_dbfs"),
                 )
                 local_names = {m["name"] for m in self._list_mics(self._local)} if self.host else set()
                 use_split = bool(self.host and in_dev in local_names)
@@ -1219,7 +1258,11 @@ class AppBridge:
             return {"ok": False, "error": "No active acoustic outputs to check."}
         seconds = float(body.get("seconds") or 1.2)
         gap = float(_pn.LEAD_S)
-        dbfs = float(_pn.START_DBFS)
+        req_dbfs = body.get("dbfs")
+        dbfs = min(
+            float(_pn.MAX_DBFS),
+            float(req_dbfs) if req_dbfs is not None else float(_pn.START_DBFS),
+        )
         through_engines = bool(self.host or _plat.IS_LINUX)
 
         params = MeasureParams(
@@ -1253,12 +1296,15 @@ class AppBridge:
         span = _pn.LEAD_S + len(outs) * (seconds + gap) + _pn.LEAD_S
         self._browser_lvl = {
             "cfg": cfg, "outs": outs, "fs": fs, "seconds": seconds, "gap": gap,
-            "prepared": prepared, "on_pi": on_pi, "thread": th, "play_res": play_res,
+            "dbfs": dbfs, "prepared": prepared, "on_pi": on_pi, "thread": th, "play_res": play_res,
         }
-        return {"ok": True, "fs": fs, "record_s": round(span + 2.5, 2), "n_channels": len(outs)}
+        return {
+            "ok": True, "fs": fs, "dbfs": dbfs,
+            "record_s": round(span + 2.5, 2), "n_channels": len(outs),
+        }
 
     def browser_level_upload(self, body: dict) -> dict:
-        """Analyse browser-recorded pink-noise bursts and return per-speaker levels & SNR."""
+        """Analyse browser-recorded pink-noise bursts, step up if weak, and apply trims."""
         from . import pinknoise as _pn
         from .runtime import find_burst_train
 
@@ -1266,6 +1312,13 @@ class AppBridge:
         self._browser_lvl = None
         if not sess:
             return {"ok": False, "error": "No active browser level-check session."}
+        rt = self.rt()
+        released = False
+        def _release_once() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                self._pi_release(bool(sess.get("prepared")), bool(sess.get("on_pi")))
         try:
             sess["thread"].join(timeout=20.0)
             r = sess["play_res"].get("r") or {}
@@ -1277,6 +1330,7 @@ class AppBridge:
                 return {"ok": False, "error": "Engine did not report level-check burst slots."}
 
             fs = int(sess["fs"])
+            dbfs = float(sess.get("dbfs", _pn.START_DBFS))
             rec = self._decode_browser_pcm(body, fs)
             peak = float(np.max(np.abs(rec))) if len(rec) else 0.0
             if peak < 1e-4:
@@ -1292,7 +1346,9 @@ class AppBridge:
             gap_n = int(float(sess["gap"]) * fs)
             off = find_burst_train(rec, fs, [slots[c][0] for c in outs if c in slots], burst_n)
 
-            channels = []
+            sig_levels: dict[int, float] = {}
+            snrs: dict[int, float] = {}
+            weak: list[int] = []
             for ch in outs:
                 if ch not in slots:
                     continue
@@ -1301,18 +1357,51 @@ class AppBridge:
                 f0 = max(0, a - gap_n // 2)
                 lv = float(_pn.band_level_db(rec[a:b], fs, band))
                 fl = float(_pn.band_level_db(rec[f0:a], fs, band))
+                snr = lv - fl
+                snrs[ch] = snr
+                sig_levels[ch] = float(_pn.signal_level_db(lv, fl))
+                if snr < _pn.MIN_SNR_DB:
+                    weak.append(ch)
+
+            # SNR ladder: if any speaker is still below MIN_SNR_DB and we have headroom, step up +6 dB
+            if weak and dbfs < float(_pn.MAX_DBFS):
+                next_dbfs = min(float(_pn.MAX_DBFS), dbfs + 6.0)
+                return {
+                    "ok": True,
+                    "retry_dbfs": next_dbfs,
+                    "weak": [names.get(c, f"Ch {c + 1}") for c in weak],
+                }
+
+            trims = _pn.trims_to_match(sig_levels, roles=roles)
+            # Release measurement hold before persisting trims so put_config hot-swaps cleanly
+            _release_once()
+            apply_err = self._apply_level_trims(rt, cfg, trims)
+            exc_dbfs = self._sweep_level_for_probe(dbfs)
+            if exc_dbfs is not None:
+                self._capture["excitation_dbfs"] = exc_dbfs
+
+            channels = []
+            for ch in outs:
+                if ch not in sig_levels:
+                    continue
                 channels.append({
                     "out": ch,
                     "name": names.get(ch, f"Ch {ch + 1}"),
-                    "level_db": round(lv, 1),
-                    "snr_db": round(lv - fl, 1),
-                    "trim_db": None,
+                    "level_db": round(sig_levels[ch], 1),
+                    "snr_db": round(snrs.get(ch, 0.0), 1),
+                    "trim_db": round(float(trims.get(ch, 0.0)), 1),
                 })
-            return {"ok": True, "channels": channels}
+            return {
+                "ok": True,
+                "channels": channels,
+                "excitation_dbfs": exc_dbfs,
+                "applied": not bool(apply_err),
+                "apply_error": apply_err,
+            }
         except Exception as e:
             return {"ok": False, "error": str(e)}
         finally:
-            self._pi_release(bool(sess.get("prepared")), bool(sess.get("on_pi")))
+            _release_once()
 
     def browser_capture_start(self, body: dict) -> dict:
         """Prepare the engine and start playing the staggered sweep for a browser-mic recording."""
@@ -1348,6 +1437,7 @@ class AppBridge:
             ir_seconds=1.0,
             arrivals=True,
             through_engines=through_engines,
+            excitation_dbfs=self._capture.get("excitation_dbfs"),
         )
         prepared, on_pi_direct, perr = self._pi_prepare(params)
         if perr:

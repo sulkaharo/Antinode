@@ -96,3 +96,74 @@ def test_design_preview_job_succeeds_and_returns_before_after():
     assert j["status"] == "done", f"design job failed: {j}"
     ba = (j.get("result") or {}).get("before_after")
     assert ba and len(ba["f"]) > 10 and len(ba["before"]) == len(ba["f"]) and len(ba["after"]) == len(ba["f"])
+
+
+def test_browser_level_upload_ladder_trims_and_excitation_handoff():
+    """Browser-mic level check steps up +6 dB when weak, then applies trims and sets excitation_dbfs."""
+    import base64
+    import threading
+    import numpy as np
+    from corrector import pinknoise as pn
+
+    fs = 48000
+    seconds = 0.5
+    gap = 0.4
+    burst_n = int(seconds * fs)
+    gap_n = int(gap * fs)
+
+    cfg = hw.HardwareConfig.from_dict(
+        AppBridge(initial_host="").routing_preset({"action": "layout", "layout": "2.0"})["config"]
+    )
+    saved_cfgs: list[hw.HardwareConfig] = []
+
+    class _FakeRT:
+        def put_config(self, c):
+            saved_cfgs.append(c)
+            return ""
+
+    b = AppBridge(initial_host="")
+    b._local = _FakeRT()
+
+    def _encode(x: np.ndarray) -> str:
+        return base64.b64encode(x.astype("<f4").tobytes()).decode("ascii")
+
+    slot0 = gap_n
+    slot1 = gap_n + burst_n + gap_n
+    total = slot1 + burst_n + gap_n
+    done_th = threading.Thread(target=lambda: None)
+    done_th.start()
+    done_th.join()
+
+    # Pass 1: weak signal (barely above noise floor) -> must request retry at +6 dB
+    rng = np.random.default_rng(7)
+    weak_rec = 1e-3 * rng.standard_normal(total)
+    b._browser_lvl = {
+        "cfg": cfg, "outs": [0, 1], "fs": fs, "seconds": seconds, "gap": gap,
+        "dbfs": -40.0, "prepared": False, "on_pi": False, "thread": done_th,
+        "play_res": {"r": {"slots": {0: (slot0, slot0 + burst_n), 1: (slot1, slot1 + burst_n)}}},
+    }
+    res1 = b.browser_level_upload({"pcm_b64": _encode(weak_rec), "sample_rate": fs})
+    assert res1["ok"] is True, res1
+    assert res1.get("retry_dbfs") == -34.0
+    assert not saved_cfgs
+
+    # Pass 2: clear bursts where ch 1 is ~6 dB hotter than ch 0 -> must trim ch 1 down and store excitation_dbfs
+    rec = 1e-4 * rng.standard_normal(total)
+    t = np.arange(burst_n) / fs
+    tone = np.sin(2.0 * np.pi * 1000.0 * t)
+    rec[slot0:slot0 + burst_n] += 0.05 * tone
+    rec[slot1:slot1 + burst_n] += 0.10 * tone
+    b._browser_lvl = {
+        "cfg": cfg, "outs": [0, 1], "fs": fs, "seconds": seconds, "gap": gap,
+        "dbfs": -34.0, "prepared": False, "on_pi": False, "thread": done_th,
+        "play_res": {"r": {"slots": {0: (slot0, slot0 + burst_n), 1: (slot1, slot1 + burst_n)}}},
+    }
+    res2 = b.browser_level_upload({"pcm_b64": _encode(rec), "sample_rate": fs})
+    assert res2["ok"] is True, res2
+    assert res2.get("applied") is True
+    assert res2.get("excitation_dbfs") is not None
+    assert b._capture["excitation_dbfs"] == res2["excitation_dbfs"]
+    assert len(saved_cfgs) == 1
+    by_out = {c["out"]: c for c in res2["channels"]}
+    assert by_out[1]["trim_db"] < -4.0
+    assert abs(cfg.strip(1).gain_db - by_out[1]["trim_db"]) < 0.2

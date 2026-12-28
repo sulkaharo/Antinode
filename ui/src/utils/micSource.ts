@@ -37,43 +37,74 @@ async function pollJob(
   })
 }
 
-/** Run a pink-noise Level Check using either an Engine Mic or a Browser Mic. */
+export interface LevelCheckOutcome {
+  channels: LevelCheckChannel[]
+  excitationDbfs: number | null
+  applied: boolean
+}
+
+/** Run a pink-noise Level Check (with SNR ladder + trim apply) using Engine Mic or Browser Mic. */
 export async function runLevelCheckWithMic(
   mic: MicSource,
   nSpeakers: number,
   onProgress: (pct: number, msg: string) => void
-): Promise<LevelCheckChannel[]> {
+): Promise<LevelCheckOutcome> {
   if (mic.kind === 'engine') {
     onProgress(0, 'Preparing pink-noise level check...')
     const { job_id } = await api.startLevelCheck(mic.id)
     const res = await pollJob(job_id, onProgress)
-    return res?.channels || []
+    return {
+      channels: res?.channels || [],
+      excitationDbfs: res?.excitation_dbfs ?? null,
+      applied: Boolean(res?.applied),
+    }
   }
 
   if (!browserMicSupported()) {
     throw new Error('Open https://antinode.local to use a browser microphone.')
   }
-  onProgress(0, 'Preparing Pi for browser-mic level check...')
-  const estS = Math.max(1, nSpeakers) * 1.7 + 3.5
-  let recordS = estS
-  const { pcm, sampleRate } = await recordBrowserMic(
-    mic.id,
-    recordS,
-    async () => {
-      const started = await api.browserLevelStart({ seconds: 1.2 })
-      if (!started.ok) throw new Error(started.error || 'Could not start level check on Pi')
-      if (started.record_s) recordS = started.record_s
-      onProgress(5, `Playing pink noise across ${started.n_channels || nSpeakers} speakers (browser mic)...`)
-    },
-    (frac) => onProgress(Math.round(frac * 90), 'Recording pink noise in browser...')
-  )
-  onProgress(95, 'Analysing speaker levels...')
-  const up = await api.browserLevelUpload({
-    pcm_b64: float32ToBase64(pcm),
-    sample_rate: sampleRate,
-  })
-  if (!up.ok) throw new Error(up.error || 'Level check analysis failed')
-  return up.channels || []
+
+  let dbfs: number | undefined = undefined
+  for (let attempt = 0; attempt < 5; attempt++) {
+    onProgress(
+      attempt * 15,
+      attempt === 0
+        ? 'Preparing Pi for browser-mic level check...'
+        : `Stepping probe up to ${dbfs} dBFS...`
+    )
+    const estS = Math.max(1, nSpeakers) * 1.7 + 3.5
+    let recordS = estS
+    const { pcm, sampleRate } = await recordBrowserMic(
+      mic.id,
+      recordS,
+      async () => {
+        const started = await api.browserLevelStart({ seconds: 1.2, ...(dbfs !== undefined ? { dbfs } : {}) })
+        if (!started.ok) throw new Error(started.error || 'Could not start level check on Pi')
+        if (started.record_s) recordS = started.record_s
+        onProgress(
+          10,
+          `Playing pink noise at ${started.dbfs ?? -40} dBFS across ${started.n_channels || nSpeakers} speakers...`
+        )
+      },
+      (frac) => onProgress(Math.round(frac * 90), 'Recording pink noise in browser...')
+    )
+    onProgress(95, 'Analysing speaker levels & trims...')
+    const up = await api.browserLevelUpload({
+      pcm_b64: float32ToBase64(pcm),
+      sample_rate: sampleRate,
+    })
+    if (!up.ok) throw new Error(up.error || 'Level check analysis failed')
+    if (up.retry_dbfs !== undefined) {
+      dbfs = up.retry_dbfs
+      continue
+    }
+    return {
+      channels: up.channels || [],
+      excitationDbfs: up.excitation_dbfs ?? null,
+      applied: Boolean(up.applied),
+    }
+  }
+  throw new Error('Level check did not converge within 5 passes')
 }
 
 /** Run a staggered multi-channel room sweep using either an Engine Mic or a Browser Mic. */

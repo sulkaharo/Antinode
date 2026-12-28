@@ -127,14 +127,19 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  browserLevelStart: (body: { seconds?: number }) =>
-    req<{ ok: boolean; fs?: number; record_s?: number; n_channels?: number; error?: string }>(
+  browserLevelStart: (body: { seconds?: number; dbfs?: number }) =>
+    req<{ ok: boolean; fs?: number; dbfs?: number; record_s?: number; n_channels?: number; error?: string }>(
       '/api/app/measure/browser_level_start',
       { method: 'POST', body: JSON.stringify(body) }
     ),
   browserLevelUpload: (body: { pcm_b64: string; sample_rate: number }) =>
     req<{
       ok: boolean
+      retry_dbfs?: number
+      weak?: string[]
+      excitation_dbfs?: number | null
+      applied?: boolean
+      apply_error?: string
       channels?: Array<{
         out: number
         name: string

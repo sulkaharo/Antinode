@@ -65,6 +65,7 @@ export function CalibrateView({ state, onRefresh }: Props) {
   const [capMsg, setCapMsg] = useState('')
   const [lvlPct, setLvlPct] = useState<number | null>(null)
   const [lvlResults, setLvlResults] = useState<LevelCheckChannel[]>([])
+  const [lvlSweepDb, setLvlSweepDb] = useState<number | null>(null)
   const [saveMeasName, setSaveMeasName] = useState('')
   const [micMode, setMicMode] = useState<'engine' | 'browser'>('engine')
   const [browserMics, setBrowserMics] = useState<BrowserMicDevice[]>([])
@@ -145,8 +146,9 @@ export function CalibrateView({ state, onRefresh }: Props) {
     if (!activeMic) return
     setLvlPct(0)
     setLvlResults([])
+    setLvlSweepDb(null)
     try {
-      const channels = await runLevelCheckWithMic(
+      const outcome = await runLevelCheckWithMic(
         activeMic,
         mSetup?.speakers?.length || 8,
         (pct, msg) => {
@@ -154,8 +156,14 @@ export function CalibrateView({ state, onRefresh }: Props) {
           setCapMsg(msg)
         }
       )
-      setLvlResults(channels)
-      setCapMsg(`Level check complete (${channels.length} speakers)`)
+      setLvlResults(outcome.channels)
+      setLvlSweepDb(outcome.excitationDbfs)
+      setCapMsg(
+        `Levels matched (${outcome.channels.length} speakers` +
+          (outcome.excitationDbfs !== null ? ` · sweep ${outcome.excitationDbfs.toFixed(0)} dBFS` : '') +
+          (outcome.applied ? ' · trims applied' : '') +
+          ')'
+      )
     } catch (e: any) {
       setCapMsg(`Level check failed: ${e?.message || e}`)
     } finally {
@@ -714,12 +722,15 @@ export function CalibrateView({ state, onRefresh }: Props) {
                 {/* Level Check readout */}
                 {lvlResults.length > 0 && (
                   <div className="rounded-md studio-recessed p-2.5 space-y-1.5">
-                    <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#7C8089]">
-                      Level Check Results (Mic Level / SNR)
+                    <div className="flex items-center justify-between text-[10px] font-mono-tech uppercase tracking-wider text-[#7C8089]">
+                      <span>Level Check Results (Trims Applied)</span>
+                      {lvlSweepDb !== null && (
+                        <span className="text-[#E6BC78]">Sweep: {lvlSweepDb.toFixed(0)} dBFS</span>
+                      )}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {lvlResults.map((ch) => {
-                        const good = (ch.snr_db ?? 0) >= 20
+                        const good = (ch.snr_db ?? 0) >= 12
                         return (
                           <div
                             key={ch.out}
@@ -731,8 +742,14 @@ export function CalibrateView({ state, onRefresh }: Props) {
                           >
                             <span className="font-semibold">{ch.name}</span>{' '}
                             {ch.level_db != null ? `${ch.level_db} dB` : '--'}{' '}
+                            {ch.trim_db != null && Math.abs(ch.trim_db) > 0.05 && (
+                              <span className="text-[#E6BC78]">
+                                ({ch.trim_db >= 0 ? '+' : ''}
+                                {ch.trim_db} dB)
+                              </span>
+                            )}{' '}
                             <span className="text-[#8C8F96]">
-                              (SNR {ch.snr_db != null ? `${ch.snr_db} dB` : '--'})
+                              SNR {ch.snr_db != null ? `${ch.snr_db}` : '--'}
                             </span>
                           </div>
                         )

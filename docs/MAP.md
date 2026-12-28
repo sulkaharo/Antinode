@@ -18,7 +18,7 @@ Two rules that go with it:
 ## Do not read these whole
 
 * `gui_workers.py` -- 2204 lines
-* `web_app.py` -- 1682 lines
+* `web_app.py` -- 1772 lines
 * `remote.py` -- 1468 lines
 * `design.py` -- 1403 lines
 * `gui_feat_routing.py` -- 1289 lines
@@ -576,7 +576,7 @@ Closing the loop: measure the corrected system, and let what it says change the 
 
 `deviation_db`, `Alignment`, `align_crossover`, `Pass`, `Run`, `decide`
 
-### `web_app.py` (1682 lines)
+### `web_app.py` (1772 lines)
 
 Clean local web backend (BFF) for the modern Antinode Web/Desktop UI.
 
