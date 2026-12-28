@@ -1683,24 +1683,34 @@ static void mode_stage(const feed_snapshot *s)
             gfx_text_mid(F13, px, py + 32, "phantom C", C_MUTED);
         }
 
-        /* The level polygon, in angle order, each vertex along its speaker's axis. */
-        float poly[2 * (FEED_OUTS + 1)];
+        /* The level polygon, in angle order, across ACTIVE non-sub speakers only. Skipping
+         * inactive speakers (e.g. a silent physical C during 2.0 stereo) prevents a zero-radius
+         * vertex at 0 deg from pulling the front edge back to the origin into two sharp spikes. */
+        float poly[2 * (FEED_OUTS + 2)];
         int idx[FEED_OUTS], m = 0;
         for (int i = 0; i < n; i++)
-            if (!s->out_sub[i] && s->out_ang[i] == s->out_ang[i]) idx[m++] = i;
+            if (s->out_on[i] && !s->out_sub[i] && s->out_ang[i] == s->out_ang[i]) idx[m++] = i;
         for (int a = 1; a < m; a++)
             for (int b = a; b > 0 && s->out_ang[idx[b]] < s->out_ang[idx[b - 1]]; b--) {
                 int tmp = idx[b]; idx[b] = idx[b - 1]; idx[b - 1] = tmp;
             }
-        if (m >= 3 && s->have_outs) {
+        if (m >= 2 && s->have_outs) {
+            int k = 0;
             for (int j = 0; j < m; j++) {
                 int i = idx[j];
-                float r = ST_R * fmaxf(0.04f, st_frac(s->out_on[i] ? s->out_rms[i] : NAN));
-                st_pos(s->out_ang[i], r, &poly[2 * j], &poly[2 * j + 1]);
+                float r = ST_R * fmaxf(0.04f, st_frac(s->out_rms[i]));
+                st_pos(s->out_ang[i], r, &poly[2 * k], &poly[2 * k + 1]);
+                k++;
             }
-            poly[2 * m] = poly[0];
-            poly[2 * m + 1] = poly[1];
-            gfx_polyline(poly, m + 1, 2.0f, alpha(C_ACCENT, 0.35f));
+            if (m == 2) {
+                /* Two active speakers (e.g. 2.0 stereo): anchor at listener center for a clean triangle. */
+                poly[2 * k] = ST_CX;
+                poly[2 * k + 1] = ST_CY;
+                k++;
+            }
+            poly[2 * k] = poly[0];
+            poly[2 * k + 1] = poly[1];
+            gfx_polyline(poly, k + 1, 2.0f, alpha(C_ACCENT, 0.35f));
         }
 
         for (int r = 0; r < 16; r++) {
