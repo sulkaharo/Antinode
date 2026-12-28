@@ -129,7 +129,25 @@ class BusMeter:
             self._said = msg
             self.log(msg)
 
+    def _adopt_cable_params(self) -> None:
+        """Match the loopback cable's pinned rate, channel count, and format before opening it."""
+        try:
+            from . import devices as _dev
+            p = _dev.running(self.device)
+            if not getattr(p, "channels", 0) and ",1," in self.device:
+                p = _dev.running(self.device.replace(",1,", ",0,", 1))
+            if getattr(p, "channels", 0):
+                self.channels = int(p.channels)
+            if getattr(p, "rate", 0):
+                self.fs = int(p.rate)
+            fmt = str(getattr(p, "format", "") or "")
+            if fmt in ("S16_LE", "S32_LE"):
+                self.fmt = fmt
+        except Exception:
+            pass
+
     def _spawn(self):
+        self._adopt_cable_params()
         cmd = ["arecord", "-D", self.device, "-t", "raw", "-f", self.fmt,
                "-c", str(self.channels), "-r", str(self.fs), "-q", "-"]
         try:
@@ -147,8 +165,8 @@ class BusMeter:
             return p                    # still running -> it took them
 
     def _run(self) -> None:
-        nbytes = int(self.block_s * self.fs) * self.channels * 4
         p = None
+        nbytes = 0
         try:
             while not self._stop.is_set():
                 if p is None:
@@ -156,7 +174,9 @@ class BusMeter:
                     if p is None:
                         self._stop.wait(2.0)
                         continue
-                    self._say(f"  bus meter: reading {self.device}")
+                    samp_bytes = 2 if self.fmt == "S16_LE" else 4
+                    nbytes = int(self.block_s * self.fs) * self.channels * samp_bytes
+                    self._say(f"  bus meter: reading {self.channels}ch {self.fmt} @{self.fs} from {self.device}")
                 buf = _read_exact(p.stdout, nbytes)
                 if len(buf) < nbytes:
                     try:
@@ -182,10 +202,15 @@ class BusMeter:
                     pass
 
     def _measure(self, buf: bytes) -> None:
-        x = np.frombuffer(buf, dtype="<i4").reshape(-1, self.channels)
+        if self.fmt == "S16_LE":
+            x = np.frombuffer(buf, dtype="<i2").reshape(-1, self.channels)
+            full_scale = float(1 << 15)
+        else:
+            x = np.frombuffer(buf, dtype="<i4").reshape(-1, self.channels)
+            full_scale = _FULL_SCALE
         # float32 and mean-of-squares: 100 ms of 8 channels is 38k samples, so this is a few
         # hundred microseconds per block and runs on its own thread, never on an audio path.
-        p = np.mean(np.square(x.astype(np.float32) / _FULL_SCALE), axis=0)
+        p = np.mean(np.square(x.astype(np.float32) / full_scale), axis=0)
         db = [float(10.0 * np.log10(v)) if v > 0 else SILENT_DB for v in p]
         with self._lock:
             self._levels, self._at = db, time.monotonic()
