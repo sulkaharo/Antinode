@@ -632,16 +632,31 @@ export function CalibrateView({ state, onRefresh }: Props) {
               height={340}
               emptyText="Select a target curve or run Preview Correction"
               series={(() => {
+                const hasSub = Boolean(
+                  mSetup?.speakers?.some((sp) => sp.role === 'sub') || verResult?.curve?.sum
+                )
                 const s: PlotSeries[] = designBA
                   ? [
-                      { label: 'Before', f: designBA.f, db: designBA.before, color: '#E06C65', width: 1.5 },
-                      { label: 'Predicted', f: designBA.f, db: designBA.after, color: '#7AA2D4', width: 2.0 },
+                      {
+                        label: hasSub ? 'Before (Mains)' : 'Before',
+                        f: designBA.f,
+                        db: designBA.before,
+                        color: '#E06C65',
+                        width: 1.4,
+                      },
+                      {
+                        label: hasSub ? 'Predicted (Mains)' : 'Predicted',
+                        f: designBA.f,
+                        db: designBA.after,
+                        color: '#7AA2D4',
+                        width: 1.8,
+                      },
                       {
                         label: `Target (${target})`,
                         f: targetCurve?.f || designBA.f,
                         db: targetCurve?.db || designBA.target,
                         color: '#D4A359',
-                        width: 1.4,
+                        width: 1.5,
                         dashed: true,
                       },
                     ]
@@ -657,23 +672,31 @@ export function CalibrateView({ state, onRefresh }: Props) {
                       },
                     ]
                   : []
-                if (verResult?.curve?.achieved) {
+                if (verResult?.curve?.sum) {
+                  s.push({
+                    label: 'Verified Full System (Mains + Sub)',
+                    f: verResult.curve.f,
+                    db: verResult.curve.sum,
+                    color: '#4ADE80',
+                    width: 2.5,
+                  })
+                  if (verResult.curve.achieved) {
+                    s.push({
+                      label: 'Verified Mains Only (>XO)',
+                      f: verResult.curve.f,
+                      db: verResult.curve.achieved,
+                      color: '#A78BFA',
+                      width: 1.3,
+                      dashed: true,
+                    })
+                  }
+                } else if (verResult?.curve?.achieved) {
                   s.push({
                     label: 'Verified (Measured)',
                     f: verResult.curve.f,
                     db: verResult.curve.achieved,
                     color: '#4ADE80',
-                    width: 2.2,
-                  })
-                }
-                if (verResult?.curve?.sum) {
-                  s.push({
-                    label: 'Acoustic Sum',
-                    f: verResult.curve.f,
-                    db: verResult.curve.sum,
-                    color: '#A78BFA',
-                    width: 1.6,
-                    dashed: true,
+                    width: 2.4,
                   })
                 }
                 return s
@@ -754,19 +777,19 @@ export function CalibrateView({ state, onRefresh }: Props) {
               {(verMsg || verResult) && (
                 <div className="rounded-md studio-recessed p-2.5 space-y-2 font-mono-tech text-[11px]">
                   <div className="flex flex-wrap items-center gap-2">
+                    {verResult?.dev_sum != null && (
+                      <span className="px-2 py-0.5 rounded border border-[#4ADE80]/50 bg-[#4ADE80]/15 text-[#ECEAE4] font-semibold">
+                        Full System RMS: {verResult.dev_sum.toFixed(2)} dB
+                      </span>
+                    )}
                     {verResult?.dev_target != null && (
-                      <span className="px-2 py-0.5 rounded border border-[#4ADE80]/40 bg-[#4ADE80]/10 text-[#ECEAE4]">
-                        Target RMS: {verResult.dev_target.toFixed(2)} dB
+                      <span className="px-2 py-0.5 rounded border border-[#A78BFA]/40 bg-[#A78BFA]/10 text-[#ECEAE4]">
+                        Mains RMS: {verResult.dev_target.toFixed(2)} dB
                       </span>
                     )}
                     {verResult?.residual != null && (
                       <span className="px-2 py-0.5 rounded border border-[#7AA2D4]/40 bg-[#7AA2D4]/10 text-[#ECEAE4]">
                         Model residual: {verResult.residual.toFixed(2)} dB
-                      </span>
-                    )}
-                    {verResult?.dev_sum != null && (
-                      <span className="px-2 py-0.5 rounded border border-[#A78BFA]/40 bg-[#A78BFA]/10 text-[#ECEAE4]">
-                        Sum RMS: {verResult.dev_sum.toFixed(2)} dB
                       </span>
                     )}
                     {verResult?.verdict && (
