@@ -18,11 +18,11 @@ echo "==> Antinode Raspberry Pi 1-Line Installer"
 echo "    repo:   $REPO ($BRANCH)"
 echo "    target: $DIR"
 
-# 1. Ensure git + curl are available
-if ! command -v git >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
-  echo "==> Installing git and curl"
+# 1. Ensure git, curl, and openssl (for self-signed HTTPS on port 443) are available
+if ! command -v git >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
+  echo "==> Installing git, curl, and openssl"
   sudo apt-get update -qq
-  sudo apt-get install -y -qq git curl
+  sudo apt-get install -y -qq git curl openssl
 fi
 
 # 2. Clone or update checkout
@@ -38,8 +38,8 @@ fi
 
 cd "$DIR"
 
-# 3. Build Studio Web UI (ui/dist) if not already pre-built
-if [ -d "$DIR/ui" ] && [ ! -f "$DIR/ui/dist/index.html" ]; then
+# 3. Build Studio Web UI (ui/dist) on fresh installs and updates
+if [ -d "$DIR/ui" ]; then
   echo "==> Building Studio Web UI (ui/dist)"
   if ! command -v npm >/dev/null 2>&1; then
     echo "    installing nodejs & npm..."
@@ -62,6 +62,7 @@ echo ""
 echo "======================================================================"
 echo "  Antinode is installed and running!"
 echo "  Open in any browser on your network:"
+echo "    https://${HOST_NAME}.local  (HTTPS — required for Browser Mic calibration)"
 echo "    http://${HOST_NAME}.local   (or http://${IP:-<pi-ip>}:8080)"
 echo ""
 echo "  If this is a fresh Pi, reboot once so boot & CPU-isolation settings"
@@ -69,6 +70,6 @@ echo "  take effect:  sudo reboot"
 echo ""
 echo "  Next steps:"
 echo "    1. Open System Setup to map your DAC outputs & inputs."
-echo "    2. Plug a calibrated USB mic (e.g. UMIK-1) into the Pi."
-echo "    3. Open Calibrate -> Measurements to sweep & generate a profile."
+echo "    2. Plug a calibrated USB mic (e.g. UMIK-1) into the Pi or your laptop."
+echo "    3. Open Calibrate -> Measurements to run Level Check, sweep & Auto-Tune."
 echo "======================================================================"
