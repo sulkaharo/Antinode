@@ -727,14 +727,16 @@ export function CalibrateView({ state, onRefresh }: Props) {
                     ))}
                   </div>
 
-                  <button
-                    onClick={runLevelCheck}
-                    disabled={!selMic || capPct !== null || lvlPct !== null}
-                    className="px-3.5 py-1.5 rounded-md border border-[#D4A359]/60 bg-[#D4A359]/10 hover:bg-[#D4A359]/20 disabled:opacity-40 text-[#E6BC78] text-xs font-semibold uppercase tracking-wider cursor-pointer"
-                    title="Play pink-noise bursts across all speakers to verify mic and speaker levels"
-                  >
-                    {lvlPct !== null ? `Testing (${lvlPct}%)` : 'Level Check'}
-                  </button>
+                  {micMode === 'engine' && (
+                    <button
+                      onClick={runLevelCheck}
+                      disabled={!selMic || capPct !== null || lvlPct !== null}
+                      className="px-3.5 py-1.5 rounded-md border border-[#D4A359]/60 bg-[#D4A359]/10 hover:bg-[#D4A359]/20 disabled:opacity-40 text-[#E6BC78] text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                      title="Play pink-noise bursts across all speakers to verify mic and speaker levels"
+                    >
+                      {lvlPct !== null ? `Testing (${lvlPct}%)` : 'Level Check'}
+                    </button>
+                  )}
 
                   <button
                     onClick={runCapturePosition}
