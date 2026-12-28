@@ -746,6 +746,22 @@ export function CalibrateView({ state, onRefresh }: Props) {
                   ))
                 )}
               </select>
+              {measName && (
+                <button
+                  onClick={async () => {
+                    if (!window.confirm(`Delete saved measurement "${measName}"?`)) return
+                    const res = await api.deleteMeasurement(measName)
+                    setMeasDetail(null)
+                    setMeasName(res.measurements[0] || '')
+                    await onRefresh(false)
+                  }}
+                  title={`Delete "${measName}"`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#24272D] bg-[#0F1114] hover:border-[#E06C65]/60 text-[11px] text-[#8C8F96] hover:text-[#E06C65] cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete
+                </button>
+              )}
             </div>
             {measDetail && (
               <span className="font-mono-tech text-[11px] text-[#7C8089]">

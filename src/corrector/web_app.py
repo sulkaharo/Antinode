@@ -1089,6 +1089,12 @@ def handle_api_post(bridge: AppBridge, path: str, body: dict) -> tuple[int, Any]
         err = transfer(bridge._local, bridge.rt(), nm, play=play)
         bridge._sync_cache = (0.0, "", {})
         return 200, {"ok": not err, "error": err or "", "profiles": bridge.list_profiles(refresh_sync=True)}
+    if path == "/api/app/measurements/delete":
+        nm = str(body.get("name") or "").strip()
+        if not nm:
+            return 400, {"ok": False, "error": "Missing measurement name"}
+        _store.delete_measurement(nm)
+        return 200, {"ok": True, "measurements": _store.list_measurements()}
     if path == "/api/app/profiles/delete":
         nm = str(body.get("name") or "")
         _store.delete_profile(nm)

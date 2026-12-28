@@ -95,6 +95,12 @@ export const api = {
   getMeasurement: (name: string) =>
     req<MeasurementDetail>(`/api/app/measurements/${encodeURIComponent(name)}`),
 
+  deleteMeasurement: (name: string) =>
+    req<{ ok: boolean; measurements: string[] }>('/api/app/measurements/delete', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+
   getMeasureSetup: () =>
     req<{
       host_label: string
