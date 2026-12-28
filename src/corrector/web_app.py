@@ -604,10 +604,10 @@ class AppBridge:
                     )
                     corrs[gi] = c
                     if getattr(c, "freqs", None) is not None:
-                        if getattr(c, "meas_db", None) is not None:
-                            before_mags.append(np.interp(grid, c.freqs, c.meas_db))
-                        if getattr(c, "pred_db", None) is not None:
-                            after_mags.append(np.interp(grid, c.freqs, c.pred_db))
+                        if getattr(c, "measured_db", None) is not None:
+                            before_mags.append(np.interp(grid, c.freqs, c.measured_db))
+                        if getattr(c, "predicted_db", None) is not None:
+                            after_mags.append(np.interp(grid, c.freqs, c.predicted_db))
 
                 tgt_db = np.asarray(tgt_fn(grid), float)
                 ba = None
