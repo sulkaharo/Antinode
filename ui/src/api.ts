@@ -106,6 +106,11 @@ export const api = {
       body: JSON.stringify({ filename, content }),
     }),
 
+  startLevelCheck: (in_device: string) =>
+    req<{ job_id: string }>('/api/app/measure/level_check', {
+      method: 'POST',
+      body: JSON.stringify({ in_device }),
+    }),
   startCapture: (body: { in_device: string; duration: number; cal_file: string }) =>
     req<{ job_id: string }>('/api/app/measure/capture', {
       method: 'POST',

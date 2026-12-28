@@ -769,6 +769,104 @@ class AppBridge:
             return "No output device configured for this channel."
         return rt.test_tone(dev, int(n_ch), int(hw_ch), fs=fs)
 
+    def start_level_check_job(self, body: dict) -> dict:
+        from .runtime import MeasureParams, level_match
+
+        job_id = uuid.uuid4().hex[:10]
+        job = {"id": job_id, "status": "running", "progress": 0.0,
+               "message": "Preparing level check...", "result": None, "error": ""}
+        self._jobs[job_id] = job
+
+        def _worker():
+            prepared = False
+            rt = self.rt()
+            try:
+                cfg = rt.get_config()
+                if cfg is None:
+                    raise RuntimeError("No speaker routing configured yet -- configure System Setup first.")
+                cfg.normalise()
+                in_dev = str(body.get("in_device") or "").strip()
+                if not in_dev:
+                    raise RuntimeError("Select a measurement microphone first.")
+                perm_err = _ensure_macos_mic_permission()
+                if perm_err:
+                    raise RuntimeError(perm_err)
+                fs = int(cfg.fs or 48000)
+                outs = sorted(int(st.out) for st in cfg.strips if st.acoustic and not st.mute)
+                if not outs:
+                    raise RuntimeError("No active acoustic outputs to check.")
+                names = {int(st.out): st.name for st in cfg.strips}
+
+                params = MeasureParams(
+                    out_device=cfg.playback_device or "",
+                    in_device=in_dev,
+                    n_channels=max(len(cfg.strips), cfg.outputs),
+                    groups=[[o] for o in outs],
+                    fs=fs,
+                    through_engines=True,
+                )
+                perr = rt.measure_prepare(params)
+                if perr:
+                    raise RuntimeError(f"could not prepare Pi for level check: {perr}")
+                prepared = True
+
+                mon: dict[str, Any] = {}
+                done_ev = threading.Event()
+
+                def _poll():
+                    while not done_ev.is_set():
+                        lo = mon.get("level_out")
+                        if lo is not None and int(lo) in outs:
+                            idx = outs.index(int(lo))
+                            job["progress"] = round((idx + 1) / max(1, len(outs)) * 0.9, 2)
+                            job["message"] = f"Checking {names.get(int(lo), f'Ch {int(lo)+1}')}..."
+                        else:
+                            job["message"] = f"Playing pink noise across {len(outs)} speakers..."
+                        done_ev.wait(0.25)
+
+                poller = threading.Thread(target=_poll, daemon=True)
+                poller.start()
+                try:
+                    res = level_match(rt, cfg, in_dev, fs=fs, seconds=1.2, apply=None, monitor=mon)
+                finally:
+                    done_ev.set()
+                    poller.join(timeout=1.0)
+
+                if res.get("error"):
+                    raise RuntimeError(str(res["error"]))
+                levels = res.get("levels_db") or {}
+                snrs = res.get("snr_db") or {}
+                trims = res.get("trims_db") or {}
+                channels = []
+                for o in outs:
+                    lv = levels.get(o, levels.get(str(o)))
+                    sn = snrs.get(o, snrs.get(str(o)))
+                    tr = trims.get(o, trims.get(str(o)))
+                    channels.append({
+                        "out": o,
+                        "name": names.get(o, f"Ch {o + 1}"),
+                        "level_db": round(float(lv), 1) if lv is not None else None,
+                        "snr_db": round(float(sn), 1) if sn is not None else None,
+                        "trim_db": round(float(tr), 1) if tr is not None else None,
+                    })
+                job["progress"] = 1.0
+                job["status"] = "done"
+                job["message"] = f"Level check complete ({len(channels)} speakers)"
+                job["result"] = {"channels": channels}
+            except Exception as e:
+                job["status"] = "error"
+                job["error"] = str(e)
+                job["message"] = f"Level check failed: {e}"
+            finally:
+                if prepared:
+                    try:
+                        rt.measure_release()
+                    except Exception:
+                        pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"job_id": job_id}
+
     def start_capture_job(self, body: dict) -> dict:
         from . import plat as _plat
         from .runtime import MeasureParams
@@ -987,6 +1085,8 @@ def handle_api_post(bridge: AppBridge, path: str, body: dict) -> tuple[int, Any]
         return 200, bridge.start_design_job(body)
     if path == "/api/app/measure/cal":
         return 200, bridge.measure_upload_cal(str(body.get("filename") or ""), str(body.get("content") or ""))
+    if path == "/api/app/measure/level_check":
+        return 200, bridge.start_level_check_job(body)
     if path == "/api/app/measure/capture":
         return 200, bridge.start_capture_job(body)
     if path == "/api/app/measure/save":

@@ -52,6 +52,10 @@ export function CalibrateView({ state, onRefresh }: Props) {
   const [targetSeats, setTargetSeats] = useState<1 | 3 | 5>(5)
   const [capPct, setCapPct] = useState<number | null>(null)
   const [capMsg, setCapMsg] = useState('')
+  const [lvlPct, setLvlPct] = useState<number | null>(null)
+  const [lvlResults, setLvlResults] = useState<
+    Array<{ out: number; name: string; level_db: number | null; snr_db: number | null; trim_db: number | null }>
+  >([])
   const [saveMeasName, setSaveMeasName] = useState('')
 
   const loadMeasureSetup = async () => {
@@ -81,6 +85,36 @@ export function CalibrateView({ state, onRefresh }: Props) {
       await loadMeasureSetup()
     } else {
       setCapMsg(res.error || 'Calibration upload failed')
+    }
+  }
+
+  const runLevelCheck = async () => {
+    if (!selMic) return
+    setLvlPct(0)
+    setLvlResults([])
+    setCapMsg('Preparing pink-noise volume test...')
+    try {
+      const { job_id } = await api.startLevelCheck(selMic)
+      const poll = window.setInterval(async () => {
+        try {
+          const j = await api.getJob(job_id)
+          setLvlPct(Math.round((j.progress || 0) * 100))
+          setCapMsg(j.message)
+          if (j.status === 'done' || j.status === 'error') {
+            window.clearInterval(poll)
+            setLvlPct(null)
+            if (j.status === 'done' && j.result?.channels) {
+              setLvlResults(j.result.channels)
+            }
+          }
+        } catch {
+          window.clearInterval(poll)
+          setLvlPct(null)
+        }
+      }, 300)
+    } catch (e: any) {
+      setLvlPct(null)
+      setCapMsg(e.message || 'Level check failed')
     }
   }
 
@@ -522,8 +556,17 @@ export function CalibrateView({ state, onRefresh }: Props) {
                   </div>
 
                   <button
+                    onClick={runLevelCheck}
+                    disabled={!selMic || capPct !== null || lvlPct !== null}
+                    className="px-3.5 py-1.5 rounded-md border border-[#D4A359]/60 bg-[#D4A359]/10 hover:bg-[#D4A359]/20 disabled:opacity-40 text-[#E6BC78] text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                    title="Play pink-noise bursts across all speakers to verify mic and speaker levels"
+                  >
+                    {lvlPct !== null ? `Testing (${lvlPct}%)` : 'Level Check'}
+                  </button>
+
+                  <button
                     onClick={runCapturePosition}
-                    disabled={!selMic || capPct !== null}
+                    disabled={!selMic || capPct !== null || lvlPct !== null}
                     className="px-4 py-1.5 rounded-md bg-[#D4A359] hover:bg-[#E6BC78] disabled:bg-[#1A1C21] disabled:text-[#585C64] text-[#0C0D0F] text-xs font-semibold uppercase tracking-wider cursor-pointer"
                   >
                     {capPct !== null
@@ -545,24 +588,52 @@ export function CalibrateView({ state, onRefresh }: Props) {
                   )}
                 </div>
 
-                {/* Save captured positions */}
-                {(mSetup?.captured_positions || 0) > 0 && (
-                  <div className="flex items-center gap-2 pt-2 border-t border-[#1E2025]">
-                    <input
-                      placeholder="Measurement name (e.g. Living Room 7.1)"
-                      value={saveMeasName}
-                      onChange={(e) => setSaveMeasName(e.target.value)}
-                      className="flex-1 rounded-md border border-[#24272D] bg-[#090A0C] px-3 py-1.5 text-xs text-[#ECEAE4]"
-                    />
-                    <button
-                      onClick={saveCapturedMeasurement}
-                      disabled={!saveMeasName.trim()}
-                      className="px-3.5 py-1.5 rounded-md bg-[#4ADE80] hover:bg-[#6EE7B7] disabled:bg-[#1A1C21] disabled:text-[#585C64] text-[#0C0D0F] text-xs font-semibold uppercase tracking-wider cursor-pointer"
-                    >
-                      Save ({mSetup?.captured_positions} pos)
-                    </button>
+                {/* Level Check readout */}
+                {lvlResults.length > 0 && (
+                  <div className="rounded-md studio-recessed p-2.5 space-y-1.5">
+                    <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#7C8089]">
+                      Level Check Results (Mic Level / SNR)
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {lvlResults.map((ch) => {
+                        const good = (ch.snr_db ?? 0) >= 20
+                        return (
+                          <div
+                            key={ch.out}
+                            className={`px-2 py-1 rounded border font-mono-tech text-[10px] ${
+                              good
+                                ? 'border-[#4ADE80]/40 bg-[#4ADE80]/10 text-[#ECEAE4]'
+                                : 'border-[#E5A93C]/50 bg-[#E5A93C]/10 text-[#E5A93C]'
+                            }`}
+                          >
+                            <span className="font-semibold">{ch.name}</span>{' '}
+                            {ch.level_db != null ? `${ch.level_db} dB` : '--'}{' '}
+                            <span className="text-[#8C8F96]">
+                              (SNR {ch.snr_db != null ? `${ch.snr_db} dB` : '--'})
+                            </span>
+                          </div>
+                        )
+                      })}
+                    </div>
                   </div>
                 )}
+
+                {/* Always-visible New Capture Name + Save */}
+                <div className="flex items-center gap-2 pt-2 border-t border-[#1E2025]">
+                  <input
+                    placeholder="New capture name (e.g. Living Room 7.1)"
+                    value={saveMeasName}
+                    onChange={(e) => setSaveMeasName(e.target.value)}
+                    className="flex-1 rounded-md border border-[#24272D] bg-[#090A0C] px-3 py-1.5 text-xs text-[#ECEAE4]"
+                  />
+                  <button
+                    onClick={saveCapturedMeasurement}
+                    disabled={!saveMeasName.trim() || (mSetup?.captured_positions || 0) === 0}
+                    className="px-3.5 py-1.5 rounded-md bg-[#4ADE80] hover:bg-[#6EE7B7] disabled:bg-[#1A1C21] disabled:text-[#585C64] text-[#0C0D0F] text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                  >
+                    Save ({mSetup?.captured_positions || 0} pos)
+                  </button>
+                </div>
 
                 {capMsg && <div className="font-mono-tech text-[11px] text-[#E6BC78]">{capMsg}</div>}
               </div>
@@ -616,7 +687,7 @@ export function CalibrateView({ state, onRefresh }: Props) {
           <div className="rounded-lg studio-panel p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <span className="text-[10px] uppercase tracking-[0.16em] text-[#7C8089]">
-                Capture
+                Saved Measurements
               </span>
               <select
                 value={measName}
