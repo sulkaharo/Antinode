@@ -169,6 +169,7 @@ class AppBridge:
         self._jobs: dict[str, dict[str, Any]] = {}
         self._sync_cache: tuple[float, str, dict[str, str]] = (0.0, "", {})
         self._live_tp_cache: tuple[float, Any] = (0.0, None)
+        self._live_tp_refreshing: bool = False
         self._capture: dict[str, Any] = {
             "positions": [], "groups": [], "arrivals": {}, "fs": 48000,
             "cal_path": "", "latency_s": None, "layout": "",
@@ -480,9 +481,25 @@ class AppBridge:
         rt = self.rt()
         now = time.monotonic()
         ts, tp = self._live_tp_cache
-        if tp is None or (now - ts) >= 0.3:
+        if tp is None:
             tp = rt.transport()
             self._live_tp_cache = (now, tp)
+        elif (now - ts) >= 0.25 and not self._live_tp_refreshing:
+            # Refresh transport levels in background so /api/app/live never blocks on HTTP RTT.
+            self._live_tp_refreshing = True
+            host_snap = self.host
+
+            def _bg_tp():
+                try:
+                    t_new = rt.transport()
+                    if self.host == host_snap:
+                        self._live_tp_cache = (time.monotonic(), t_new)
+                except Exception:
+                    pass
+                finally:
+                    self._live_tp_refreshing = False
+
+            threading.Thread(target=_bg_tp, daemon=True).start()
         spec_out = None
         if self.host:
             # Remote host: RemoteTap consumes /agent/live over HTTP without opening ALSA directly.

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Activity,
   ArrowRight,
@@ -12,7 +12,7 @@ import {
   VolumeX,
 } from 'lucide-react'
 import { api } from '../api'
-import { FreqChart } from '../components/FreqChart'
+import { LiveSpectrum } from '../components/LiveSpectrum'
 import type { AppState, LiveTelemetry } from '../types'
 
 interface Props {
@@ -33,6 +33,7 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
   const [preMuteVol, setPreMuteVol] = useState(tp.volume_db)
   const [showMonitors, setShowMonitors] = useState(true)
   const [live, setLive] = useState<LiveTelemetry | null>(null)
+  const spectrumRef = useRef<{ f: number[]; db: number[] } | null>(null)
   const [busyMsg, setBusyMsg] = useState('')
   const [errMsg, setErrMsg] = useState('')
 
@@ -43,18 +44,28 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
   }, [tp.volume_db, dragging, muted])
 
   useEffect(() => {
-    if (!showMonitors || !state.connected) return
+    if (!showMonitors || !state.connected) {
+      spectrumRef.current = null
+      return
+    }
     let alive = true
     let timer: number | undefined
+    let lastMeterUpdate = 0
     const tick = async () => {
       try {
         const data = await api.getLive()
-        if (alive) setLive(data)
+        if (!alive) return
+        spectrumRef.current = data.spectrum
+        const now = performance.now()
+        if (now - lastMeterUpdate >= 100) {
+          lastMeterUpdate = now
+          setLive(data)
+        }
       } catch {
         // ignore transient poll errors
       }
       if (alive) {
-        timer = window.setTimeout(tick, 66) // ~15 fps, matching /agent/live
+        timer = window.setTimeout(tick, 33) // ~30 Hz feed into 60 fps canvas
       }
     }
     tick()
@@ -529,24 +540,12 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
               </div>
             </div>
 
-            <FreqChart
+            <LiveSpectrum
+              dataRef={spectrumRef}
               height={200}
               ymin={-42}
               ymax={18}
               emptyText="Awaiting live audio signal..."
-              series={
-                live?.spectrum
-                  ? [
-                      {
-                        label: 'Live Spectrum',
-                        f: live.spectrum.f,
-                        db: live.spectrum.db,
-                        color: '#D4A359',
-                        width: 1.8,
-                      },
-                    ]
-                  : []
-              }
             />
           </div>
         )}
