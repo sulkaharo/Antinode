@@ -45,6 +45,7 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
   useEffect(() => {
     if (!showMonitors || !state.connected) return
     let alive = true
+    let timer: number | undefined
     const tick = async () => {
       try {
         const data = await api.getLive()
@@ -52,12 +53,14 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
       } catch {
         // ignore transient poll errors
       }
+      if (alive) {
+        timer = window.setTimeout(tick, 66) // ~15 fps, matching /agent/live
+      }
     }
     tick()
-    const id = window.setInterval(tick, 450)
     return () => {
       alive = false
-      window.clearInterval(id)
+      if (timer !== undefined) window.clearTimeout(timer)
     }
   }, [showMonitors, state.connected, state.host])
 
