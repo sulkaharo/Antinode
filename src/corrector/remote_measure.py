@@ -465,18 +465,39 @@ def measure_prepare(_params: dict | None = None) -> dict:
     dependency (see feeder.py), not switching the tee mid-measurement -- which was tried three times
     and silenced every output each time.
     """
-    from . import devices as _dev, direct as _direct, feeder, plat
+    from . import devices as _dev, direct as _direct, feeder, hardware, plat
+    from .remote_play import _group_reconcile, _output, _restore_volume, passthrough_params
     note = feeder.pause() if plat.IS_LINUX else ""
     if note:
         print(f"  {note}", flush=True)
-    # In analog_direct / toslink_direct, the engine captures the ADC or optical cable directly
-    # rather than the bus fan-out where measurement sweeps are injected. Since feeder.pause()
-    # just set held_for_measure(), direct.engine_capture() now returns the bus fan-out; resume
-    # onto it so the sweep reaches every speaker.
-    if plat.IS_LINUX and STATE.capture and STATE.direct_capture and STATE.direct_capture != STATE.capture:
-        err = _resume_playback()
-        if err:
-            return {"ok": False, "error": f"could not move engine to measurement bus: {err}"}
+    # Measurement sweeps are injected onto the bus (STATE.capture = hw:Loopback,1,1) and hot-swapped
+    # through the running engine. Two situations leave the engine unable to hear the bus:
+    #   1. The engine is stopped (e.g. a brand-new speaker like Center was just added, so the old
+    #      profile is refused by _correction_gaps -- which is the whole reason to measure now!).
+    #   2. The engine is in analog_direct / toslink_direct, capturing the ADC/optical directly.
+    # In either case, start passthrough on the measurement bus with the current routing's strips so
+    # every speaker (including newly added ones) can be swept with its crossovers intact.
+    need_bus = (
+        plat.IS_LINUX
+        and bool(STATE.capture)
+        and (
+            not PLAY.primary.running()
+            or (STATE.direct_capture and STATE.direct_capture != STATE.capture)
+        )
+    )
+    if need_bus:
+        cfg = hardware.load()
+        _out = _output(getattr(cfg, "playback_device", "") or "")
+        _fs, _oc, _ic = passthrough_params(_out)
+        strips = cfg.strips if getattr(cfg, "enabled", False) else None
+        PLAY.primary.start("passthrough", _fs, _oc, {}, STATE.capture, _out,
+                           in_channels=_ic, strips=strips)
+        _restore_volume()
+        _group_reconcile(bool(PLAY.primary.running()), STATE.volume_db)
+        if not PLAY.primary.running():
+            return {"ok": False,
+                    "error": f"could not start engine on measurement bus: {PLAY.error() or 'failed'}"}
+        STATE.direct_capture = STATE.capture
     rate = int(_dev.running(_PROD_SOURCE).rate or _dev.running(_FANOUTS[0]).rate or 0)
     return {"ok": True, "source": _PROD_SOURCE, "hotswap": True, "fs": rate}
 
@@ -489,7 +510,7 @@ def measure_release(_params: dict | None = None) -> dict:
         note = feeder.resume()
         if note:
             print(f"  {note}", flush=True)
-        if STATE.capture and _direct.engine_capture(STATE.capture) != STATE.direct_capture:
+        if STATE.want_playback and STATE.capture and _direct.engine_capture(STATE.capture) != STATE.direct_capture:
             _resume_playback()
     return {"ok": True}
 

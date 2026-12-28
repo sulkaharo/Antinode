@@ -426,7 +426,7 @@ The endpoints an agent reads to find out what the appliance is actually doing.
 
 What every part of the service needs and nothing in it owns: the bus, the runtime, the jobs.
 
-### `remote_measure.py` (666 lines)
+### `remote_measure.py` (687 lines)
 
 Measuring the room through the running engines: sweeps, probes, and putting things back.
 
