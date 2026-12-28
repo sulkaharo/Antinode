@@ -487,23 +487,15 @@ def measure_prepare(_params: dict | None = None) -> dict:
     )
     if need_bus:
         want_corr = bool((_params or {}).get("include_correction"))
-        prev_corr, prev_makeup = PLAY.corrections() if want_corr else ({}, 0.0)
-        prev_lf = PLAY.lf_modes() if want_corr else None
-        prev_caps = PLAY.cap_sections() if want_corr else {}
+        if want_corr:
+            prev_corr, _ = PLAY.corrections()
+            print(f"  measure_prepare: include_correction=True ({len(prev_corr)} active profile filters ready for hotswap)", flush=True)
         cfg = hardware.load()
         _out = _output(getattr(cfg, "playback_device", "") or "")
         _fs, _oc, _ic = passthrough_params(_out)
         strips = cfg.strips if getattr(cfg, "enabled", False) else None
-        if want_corr and prev_corr:
-            print(f"  measure_prepare: preserving {len(prev_corr)} corrected FIRs on bus", flush=True)
-            PLAY.primary.start("corrected", _fs, _oc, prev_corr, STATE.capture, _out,
-                               makeup_db=prev_makeup, lf_modes=prev_lf,
-                               in_channels=_ic, strips=strips, cap_sections=prev_caps)
-        else:
-            if want_corr:
-                print("  measure_prepare: WARNING include_correction=True but PLAY.corrections() was empty!", flush=True)
-            PLAY.primary.start("passthrough", _fs, _oc, {}, STATE.capture, _out,
-                               in_channels=_ic, strips=strips)
+        PLAY.primary.start("passthrough", _fs, _oc, {}, STATE.capture, _out,
+                           in_channels=_ic, strips=strips)
         _restore_volume()
         _group_reconcile(bool(PLAY.primary.running()), STATE.volume_db)
         if not PLAY.primary.running():
