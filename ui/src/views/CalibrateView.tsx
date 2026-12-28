@@ -805,11 +805,21 @@ export function CalibrateView({ state, onRefresh }: Props) {
                     </div>
                   )}
                   {refineSummary && (
-                    <div className="border-t border-[#1E2025] pt-2 space-y-1.5">
-                      <div className="text-[10px] uppercase tracking-wider text-[#E6BC78]">
-                        Refinement Applied (Pass {refineSummary.pass}) · Max ±{refineSummary.maxTrimDb.toFixed(2)} dB
-                        {refineSummary.saved ? ` · Saved '${refineSummary.saved}'` : ''}
-                        {refineSummary.pushed ? ' · Reloaded on Engine' : ''}
+                    <div className="border-t border-[#1E2025] pt-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {refineSummary.saved ? (
+                          <span className="px-2.5 py-1 rounded border border-[#4ADE80]/60 bg-[#4ADE80]/15 text-[#4ADE80] text-[11px] font-semibold">
+                            {refineSummary.pushed ? 'Saved & Active: ' : 'Saved Profile: '}
+                            &lsquo;{refineSummary.saved}&rsquo;
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded border border-[#E5A93C]/60 bg-[#E5A93C]/15 text-[#E5A93C] text-[11px] font-semibold">
+                            Not Saved (Preview Only — enter a Profile Name to save)
+                          </span>
+                        )}
+                        <span className="text-[10px] uppercase tracking-wider text-[#E6BC78]">
+                          Pass {refineSummary.pass} · Max trim ±{refineSummary.maxTrimDb.toFixed(2)} dB
+                        </span>
                       </div>
                       {refineSummary.changes.length > 0 && (
                         <div className="flex flex-wrap gap-1.5">
