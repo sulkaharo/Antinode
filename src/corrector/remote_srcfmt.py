@@ -113,6 +113,8 @@ def _follow_programme_format() -> str:
     want = set(STATE.format.active)
     if declared is not None:
         want &= declared            # nothing may be routed that the container does not carry
+    if getattr(cfg, "surround_steer", False) and (want & {4, 5}):
+        want |= {6, 7}              # antinode-steer synthesizes RL/RR on ch 6-7 from SL/SR (4-5)
     stale = (STATE.format_active is not None and len(STATE.format_active) < int(cfg.inputs)
              and now - STATE.format_at >= _FORMAT_REASSERT_S)
     if want == STATE.format_active and not stale:

@@ -81,6 +81,8 @@ export interface AppState {
   configured: boolean
   why_not_configured: string
   output_devices: string[]
+  surround_steer?: boolean
+  can_steer?: boolean
   profiles: ProfileSummary[]
   measurements: string[]
   targets: string[]

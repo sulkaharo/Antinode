@@ -299,6 +299,7 @@ class Camilla:
         self.port = port
         self.proc: subprocess.Popen | None = None
         self._tee_proc: subprocess.Popen | None = None
+        self._steer_proc: subprocess.Popen | None = None
         self.ws = CamillaWS(port)
         self.mode = ""
         self.error = ""
@@ -550,19 +551,21 @@ class Camilla:
             self._log = None
 
     def _stop_tee(self) -> None:
-        """Stop the analog-direct pipe tee child process, if running."""
-        p, self._tee_proc = self._tee_proc, None
-        if p is None:
-            return
-        try:
-            if p.poll() is None:
-                p.terminate()
-                p.wait(timeout=2)
-        except Exception:
+        """Stop the analog-direct pipe tee and optional surround steerer child processes."""
+        for attr in ("_steer_proc", "_tee_proc"):
+            p = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if p is None:
+                continue
             try:
-                p.kill()
+                if p.poll() is None:
+                    p.terminate()
+                    p.wait(timeout=2)
             except Exception:
-                pass
+                try:
+                    p.kill()
+                except Exception:
+                    pass
 
     def _analog_tap_spec(self, cfg: dict):
         """Return (exe, cap_dev, channels, fs, fmt) when analog-direct should pipe via antinode-tee.
@@ -641,7 +644,8 @@ class Camilla:
         self._stop_tee()
         tee_stdin = None
         if spec:
-            from . import feeder
+            import shutil as _shutil
+            from . import feeder, hardware as _hw
             exe, cap_dev, ch, fs, fmt = spec
             try:
                 self._tee_proc = subprocess.Popen(
@@ -649,6 +653,24 @@ class Camilla:
                                     "-f", fmt, cap_dev, "-", feeder.ANALOG_TAP_WRITE_PLUG],
                     stdout=subprocess.PIPE, **plat.popen_kwargs())
                 tee_stdin = self._tee_proc.stdout
+                if ch == 8 and fmt == "S32_LE" and getattr(_hw.load(), "surround_steer", False):
+                    from .store import home as _home
+                    steer_exe = (
+                        _shutil.which("antinode-steer")
+                        or os.path.join(_home(), "bin", "antinode-steer")
+                        or "/usr/local/bin/antinode-steer"
+                    )
+                    if not os.path.isfile(steer_exe):
+                        steer_exe = "/usr/local/bin/antinode-steer"
+                    if os.path.isfile(steer_exe):
+                        self._steer_proc = subprocess.Popen(
+                            [steer_exe, "--rate", str(fs)],
+                            stdin=tee_stdin, stdout=subprocess.PIPE, **plat.popen_kwargs())
+                        try:
+                            tee_stdin.close()
+                        except Exception:
+                            pass
+                        tee_stdin = self._steer_proc.stdout
             except OSError:
                 self._stop_tee()
                 run_cfg = cfg

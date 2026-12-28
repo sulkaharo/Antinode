@@ -376,6 +376,8 @@ class HardwareConfig:
     #: Per-channel overrides, {channel index as str: name}. Beats the format's own label. Keys are
     #: strings because this round-trips through JSON, where an int key would come back as one.
     input_names: dict = field(default_factory=dict)
+    #: Real-time 5.1 -> 7.1 subband active surround steering (antinode-steer pipe in analog_direct).
+    surround_steer: bool = False
 
     # -- construction --------------------------------------------------------
 
@@ -956,7 +958,8 @@ class HardwareConfig:
                    input_roles={str(k): str(v)
                                 for k, v in (d.get("input_roles") or {}).items()},
                    input_names={str(k): str(v)
-                                for k, v in (d.get("input_names") or {}).items()}).normalise()
+                                for k, v in (d.get("input_names") or {}).items()},
+                   surround_steer=bool(d.get("surround_steer", False))).normalise()
 
 
 #: Devices that are not somewhere to connect a speaker: the virtual cables the PROGRAM arrives on.

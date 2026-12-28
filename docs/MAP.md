@@ -18,13 +18,13 @@ Two rules that go with it:
 ## Do not read these whole
 
 * `gui_workers.py` -- 2204 lines
-* `web_app.py` -- 1938 lines
+* `web_app.py` -- 2155 lines
 * `remote.py` -- 1468 lines
 * `design.py` -- 1403 lines
 * `gui_feat_routing.py` -- 1289 lines
-* `export.py` -- 1215 lines
+* `export.py` -- 1220 lines
 * `parallel.py` -- 1164 lines
-* `hardware.py` -- 1025 lines
+* `hardware.py` -- 1028 lines
 
 ## Every module
 
@@ -58,7 +58,7 @@ Antinode's audible signature: a short, original branding motif.
 
 `tune`, `stereo`
 
-### `busmeter.py` (192 lines)
+### `busmeter.py` (217 lines)
 
 Per-input levels read from the bus itself, where the routing cannot erase them.
 
@@ -70,7 +70,7 @@ UMIK-1 (miniDSP) calibration file loading and application.
 
 `MicCal`, `load_umik`, `band_mean_db`, `adopt`, `stored`, `resolve`
 
-### `camilla.py` (959 lines)
+### `camilla.py` (981 lines)
 
 Control a CamillaDSP subprocess for passthrough / corrected playback, and talk to its WebSocket control API (levels, volume, clip count, hot-swap).
 
@@ -166,7 +166,7 @@ Cone excursion in millimetres, so a boost decision can be checked against a driv
 
 `Driver`, `dipole_factor_db`, `spl_from_excursion`, `excursion_for_spl`, `max_spl`, `voltage_for_excursion`, `headroom_report`, `boost_ceiling_db`, `from_user_fields`
 
-### `export.py` (1215 lines)
+### `export.py` (1220 lines)
 
 Export designed corrections as FIR wavs + a CamillaDSP configuration.
 
@@ -278,7 +278,7 @@ Everything the desktop does off the frame thread: measure, design, save, play, d
 
 `sweep_level_dbfs`, `mixed_sum_applies`
 
-### `hardware.py` (1025 lines)
+### `hardware.py` (1028 lines)
 
 What is wired to what: inputs, outputs, and a processing strip per output.
 
@@ -368,7 +368,7 @@ Band-limited pink noise, and matching speaker levels with it before a sweep.
 
 `pink`, `band_level_db`, `signal_level_db`, `trims_to_match`, `landed`, `band_for`, `run_level_match`, `verify_level_match`
 
-### `pipeline.py` (479 lines)
+### `pipeline.py` (692 lines)
 
 Pure DSP & calibration orchestration pipeline (UI- and HTTP-agnostic).
 
@@ -386,7 +386,7 @@ Platform abstractions so the toolchain runs on macOS, Windows and Linux.
 
 `camilla_backend`, `camilla_binary_name`, `default_loopback_capture`, `pid_alive`, `terminate_pid`, `find_pids_by_binary`, `termination_signals`, `bin_dir`, `find_camilla_binary`, `camilla_release_asset`, `camilla_version`, `camilla_formats`, `popen_kwargs`
 
-### `playback.py` (349 lines)
+### `playback.py` (362 lines)
 
 The appliance's playback engine — however many processes it actually takes.
 
@@ -432,13 +432,13 @@ The endpoints an agent reads to find out what the appliance is actually doing.
 
 What every part of the service needs and nothing in it owns: the bus, the runtime, the jobs.
 
-### `remote_measure.py` (687 lines)
+### `remote_measure.py` (691 lines)
 
 Measuring the room through the running engines: sweeps, probes, and putting things back.
 
 `play_noise`, `play_noise_multi`, `play_probe_hotswap`, `play_sweep_hotswap`, `measure_prepare`, `measure_release`, `play_probe`, `play_sweep`, `measure_start`, `measure_job`, `measure_cancel`, `agent_measure`
 
-### `remote_play.py` (847 lines)
+### `remote_play.py` (850 lines)
 
 What the appliance plays, on which outputs, at which trims -- and putting it back after.
 
@@ -450,7 +450,7 @@ Saved correction profiles as the appliance sees them: list, fetch, engage, recei
 
 `profile_list`, `push_profile`
 
-### `remote_srcfmt.py` (228 lines)
+### `remote_srcfmt.py` (230 lines)
 
 Follow the programme's actual channel layout, and re-route when it changes.
 
@@ -582,7 +582,7 @@ Closing the loop: measure the corrected system, and let what it says change the 
 
 `deviation_db`, `Alignment`, `align_crossover`, `Pass`, `Run`, `decide`
 
-### `web_app.py` (1938 lines)
+### `web_app.py` (2155 lines)
 
 Clean local web backend (BFF) for the modern Antinode Web/Desktop UI.
 

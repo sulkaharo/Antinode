@@ -307,6 +307,8 @@ class AppBridge:
         cfg_dict = None
         why = ""
         out_devs: list[str] = []
+        surround_steer = False
+        can_steer = False
         if connected:
             try:
                 cfg = rt.get_config()
@@ -315,6 +317,9 @@ class AppBridge:
                     why = cfg.why_not_configured() or ""
                     out_devs = list(cfg.output_devices())
                     cfg_dict = cfg.as_dict()
+                    surround_steer = bool(getattr(cfg, "surround_steer", False))
+                    strip_names = {(s.name or "").upper() for s in cfg.strips}
+                    can_steer = {"SL", "SR", "RL", "RR"} <= strip_names
             except Exception as e:
                 why = f"Could not load routing: {e}"
 
@@ -329,6 +334,8 @@ class AppBridge:
             "configured": bool(connected and cfg_dict is not None and not why),
             "why_not_configured": why,
             "output_devices": out_devs,
+            "surround_steer": surround_steer,
+            "can_steer": can_steer,
             "profiles": profiles,
             "measurements": _store.list_measurements(),
             "targets": _targets.names(),
@@ -908,6 +915,53 @@ class AppBridge:
             return None
         from .gui_workers import sweep_level_dbfs
         return round(float(sweep_level_dbfs(float(probe_dbfs))), 1)
+
+    def set_surround_steer(self, enabled: bool) -> dict:
+        """Toggle real-time 5.1 -> 7.1 active steering (antinode-steer pipe + discrete RL/RR routing)."""
+        rt = self.rt()
+        cfg = rt.get_config()
+        if cfg is None:
+            return {"ok": False, "error": "No routing configured."}
+        cfg.normalise()
+        on = bool(enabled)
+        cfg.surround_steer = on
+        if on:
+            cfg.inputs = max(int(cfg.inputs or 6), 8)
+            send_map = {
+                "SL": [_hw.Send(4, 0.0, False)],
+                "SR": [_hw.Send(5, 0.0, False)],
+                "RL": [_hw.Send(6, 0.0, False)],
+                "RR": [_hw.Send(7, 0.0, False)],
+            }
+        else:
+            if (cfg.input_format or "") == "5.1":
+                cfg.inputs = 6
+            send_map = {
+                "SL": [_hw.Send(4, -3.0, False)],
+                "RL": [_hw.Send(4, -3.0, False)],
+                "SR": [_hw.Send(5, -3.0, False)],
+                "RR": [_hw.Send(5, -3.0, False)],
+            }
+        for st in cfg.strips:
+            nm = (st.name or "").upper()
+            if nm in send_map:
+                st.sends = send_map[nm]
+        err = rt.put_config(cfg) or ""
+        if err:
+            return {"ok": False, "error": err}
+        # Restart running playback so CamillaDSP rebuilds the tee | steer | camilladsp pipe
+        try:
+            tp = rt.transport()
+            if tp.running:
+                if tp.mode == "corrected" and tp.profile:
+                    rt.stop()
+                    rt.play(tp.profile)
+                elif tp.mode == "passthrough":
+                    rt.stop()
+                    rt.passthrough()
+        except Exception as e:
+            return {"ok": False, "error": f"Saved steering setting, but reload failed: {e}"}
+        return {"ok": True, "surround_steer": on, "error": ""}
 
     def test_tone(self, body: dict) -> str:
         rt = self.rt()
@@ -1922,6 +1976,8 @@ def handle_api_post(bridge: AppBridge, path: str, body: dict) -> tuple[int, Any]
         res = bridge.rt().set_volume(db)
         err = res.error if hasattr(res, "error") else (str(res) if res else "")
         return 200, {"ok": not err, "error": err or ""}
+    if path == "/api/app/playback/steer":
+        return 200, bridge.set_surround_steer(bool(body.get("enabled", False)))
     if path == "/api/app/routing":
         return 200, bridge.routing_put(body.get("config") or {})
     if path == "/api/app/routing/preset":

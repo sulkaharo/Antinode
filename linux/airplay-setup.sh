@@ -99,6 +99,7 @@ BIN="$HOME/.corrector/bin"
 say "Building the loopback tee (antinode-tee)..."
 mkdir -p "$BIN"
 gcc -O2 -o "$BIN/antinode-tee" "$HERE/antinode-tee.c" -lasound -lpthread
+[ -f "$HERE/antinode-steer.c" ] && gcc -O2 -Wall -Wextra -std=gnu11 -o "$BIN/antinode-steer" "$HERE/antinode-steer.c" -lm
 
 say "Installing the antinode-tee service..."
 # Installed FROM linux/antinode-tee.service, not written out again here. This unit used to be a

@@ -89,6 +89,21 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
     }
   }
 
+  const toggleSteer = async () => {
+    const next = !state.surround_steer
+    setErrMsg('')
+    setBusyMsg(next ? 'Enabling 5.1 → 7.1 active steering...' : 'Switching to static 5.1 → 7.1 split...')
+    try {
+      const res = await api.setSurroundSteer(next)
+      if (!res.ok) setErrMsg(res.error || 'Failed to toggle surround steering')
+      await onRefresh()
+    } catch (e: any) {
+      setErrMsg(e.message || 'Steering toggle error')
+    } finally {
+      setBusyMsg('')
+    }
+  }
+
   const commitVolume = async (db: number) => {
     setVol(db)
     try {
@@ -306,6 +321,35 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
               <div className="text-[10px] text-[#666A73] mt-1">Halt output</div>
             </button>
           </div>
+
+          {state.can_steer && (
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#1E2025]">
+              <div>
+                <div className="text-[11px] font-medium text-[#ECEAE4]">
+                  5.1 → 7.1 Active Surround Steering
+                </div>
+                <div className="text-[10px] text-[#666A73]">
+                  16-band real-time rear-center &amp; ambience steering (5.3 ms) vs static −3 dB split
+                </div>
+              </div>
+              <button
+                onClick={toggleSteer}
+                disabled={Boolean(busyMsg)}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md border font-mono-tech text-[10px] uppercase tracking-wider transition cursor-pointer disabled:opacity-40 ${
+                  state.surround_steer
+                    ? 'border-[#4ADE80]/60 bg-[#4ADE80]/15 text-[#4ADE80]'
+                    : 'border-[#262930] bg-[#0F1114] text-[#8C8F96] hover:text-[#ECEAE4]'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    state.surround_steer ? 'bg-[#4ADE80] shadow-[0_0_6px_#4ADE80]' : 'bg-[#3A3E48]'
+                  }`}
+                />
+                {state.surround_steer ? 'Active' : 'Off (Static)'}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Master Attenuation Fader */}

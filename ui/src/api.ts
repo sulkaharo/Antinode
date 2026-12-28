@@ -45,6 +45,12 @@ export const api = {
       body: JSON.stringify({ volume_db }),
     }),
 
+  setSurroundSteer: (enabled: boolean) =>
+    req<{ ok: boolean; surround_steer?: boolean; error: string }>('/api/app/playback/steer', {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    }),
+
   getLive: () => req<LiveTelemetry>('/api/app/live'),
 
   getRouting: () => req<RoutingPayload>('/api/app/routing'),
