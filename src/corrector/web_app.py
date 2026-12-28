@@ -1334,7 +1334,8 @@ class AppBridge:
             return {"ok": False, "error": f"Could not prepare engine for sweep: {perr}"}
 
         sweep = make_sweep(duration=params.duration, fs=params.fs, f2=params.usable_f2())
-        sched = staggered_excitation(sweep, params.n_channels, params.groups)
+        lead_s = 2.0 if through_engines else 0.5
+        sched = staggered_excitation(sweep, params.n_channels, params.groups, lead=lead_s)
         duration_s = float(len(sched.buffer)) / float(sweep.fs)
 
         play_err = {"e": ""}
@@ -1580,7 +1581,8 @@ class AppBridge:
             return {"ok": False, "error": f"Could not prepare engine for verification: {perr}"}
 
         sweep = make_sweep(duration=params.duration, fs=params.fs, f2=params.usable_f2())
-        sched = staggered_excitation(sweep, params.n_channels, params.groups)
+        lead_s = 2.0 if through_engines else 0.5
+        sched = staggered_excitation(sweep, params.n_channels, params.groups, lead=lead_s)
         duration_s = float(len(sched.buffer)) / float(sweep.fs)
         play_err = {"e": ""}
 
@@ -1643,7 +1645,7 @@ class AppBridge:
             return {"ok": False, "error": "Generate a profile and run Verify first before refining."}
 
         tgt_name = str(body.get("target") or last.get("tgt_name") or "Vocal clarity")
-        refined, ba = _pipe.refine_profile(
+        refined, ba, changes = _pipe.refine_profile(
             last["corrs"],
             ver["achieved"],
             target_name=tgt_name,
@@ -1652,6 +1654,7 @@ class AppBridge:
             damping=float(body["damping"]) if "damping" in body and body["damping"] is not None else None,
             n_positions=int(last.get("n_positions", 1)),
             role_by_ch=last.get("role_by_ch") or {},
+            name_by_ch=last.get("name_by_ch") or {},
         )
         last["corrs"] = refined
         last["refine_passes"] = int(last.get("refine_passes", 0)) + 1
@@ -1660,11 +1663,18 @@ class AppBridge:
         meta_out["refine_passes"] = last["refine_passes"]
         last["meta"] = meta_out
 
-        save_name = str(body.get("save_name") or last.get("save_name") or "").strip()
+        active_prof = ""
+        try:
+            tp = self.rt().transport()
+            active_prof = str(getattr(tp, "profile", "") or "")
+        except Exception:
+            pass
+        save_name = str(body.get("save_name") or last.get("save_name") or active_prof or "").strip()
         pushed = False
         push_err = ""
         if save_name:
             _store.save_profile(save_name, refined, meta_out)
+            last["save_name"] = save_name
             self._sync_cache = (0.0, "", {})
             if self.host:
                 push_err = transfer(self._local, self.rt(), save_name, play=True) or ""
@@ -1677,12 +1687,15 @@ class AppBridge:
                     push_err = str(e)
             self._sync_cache = (0.0, "", {})
 
+        max_adj = max((c["max_db"] for c in changes), default=0.0)
         return {
             "ok": True,
             "saved": save_name,
             "pushed": pushed,
             "push_error": push_err,
             "refine_passes": last["refine_passes"],
+            "max_trim_db": round(float(max_adj), 2),
+            "changes": changes,
             "before_after": ba,
         }
 

@@ -50,6 +50,13 @@ export function CalibrateView({ state, onRefresh }: Props) {
   const [verMsg, setVerMsg] = useState('')
   const [verResult, setVerResult] = useState<VerifyOutcome | null>(null)
   const [refining, setRefining] = useState(false)
+  const [refineSummary, setRefineSummary] = useState<{
+    pass: number
+    saved: string
+    pushed: boolean
+    maxTrimDb: number
+    changes: Array<{ out: number; name: string; rms_db: number; max_db: number }>
+  } | null>(null)
 
   const [measDetail, setMeasDetail] = useState<MeasurementDetail | null>(null)
   const [loadingMeas, setLoadingMeas] = useState(false)
@@ -105,9 +112,7 @@ export function CalibrateView({ state, onRefresh }: Props) {
   }
 
   useEffect(() => {
-    if (subTab === 'measure') {
-      loadMeasureSetup()
-    }
+    loadMeasureSetup()
   }, [subTab])
 
   const handleCalUpload = async (file: File | undefined) => {
@@ -334,11 +339,18 @@ export function CalibrateView({ state, onRefresh }: Props) {
       })
       if (!res.ok) throw new Error(res.error || 'Refine failed')
       if (res.before_after) setDesignBA(res.before_after)
+      setRefineSummary({
+        pass: res.refine_passes || 1,
+        saved: res.saved || '',
+        pushed: Boolean(res.pushed),
+        maxTrimDb: res.max_trim_db ?? 0,
+        changes: res.changes || [],
+      })
       setVerMsg(
-        `Refined (pass ${res.refine_passes || 1})` +
+        `Refined (pass ${res.refine_passes || 1}, max ±${(res.max_trim_db ?? 0).toFixed(1)} dB)` +
           (res.saved ? ` · saved '${res.saved}'` : '') +
           (res.pushed ? ' & reloaded on engine' : '') +
-          ' — run Verify again to confirm.'
+          ' — run Verify Correction again to measure the improvement.'
       )
       await onRefresh(true)
     } catch (e: any) {
@@ -662,28 +674,56 @@ export function CalibrateView({ state, onRefresh }: Props) {
               )}
 
               {(verMsg || verResult) && (
-                <div className="flex flex-wrap items-center gap-2 font-mono-tech text-[11px]">
-                  {verResult?.dev_target != null && (
-                    <span className="px-2 py-0.5 rounded border border-[#4ADE80]/40 bg-[#4ADE80]/10 text-[#ECEAE4]">
-                      Target RMS: {verResult.dev_target.toFixed(2)} dB
-                    </span>
+                <div className="rounded-md studio-recessed p-2.5 space-y-2 font-mono-tech text-[11px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {verResult?.dev_target != null && (
+                      <span className="px-2 py-0.5 rounded border border-[#4ADE80]/40 bg-[#4ADE80]/10 text-[#ECEAE4]">
+                        Target RMS: {verResult.dev_target.toFixed(2)} dB
+                      </span>
+                    )}
+                    {verResult?.residual != null && (
+                      <span className="px-2 py-0.5 rounded border border-[#7AA2D4]/40 bg-[#7AA2D4]/10 text-[#ECEAE4]">
+                        Model residual: {verResult.residual.toFixed(2)} dB
+                      </span>
+                    )}
+                    {verResult?.dev_sum != null && (
+                      <span className="px-2 py-0.5 rounded border border-[#A78BFA]/40 bg-[#A78BFA]/10 text-[#ECEAE4]">
+                        Sum RMS: {verResult.dev_sum.toFixed(2)} dB
+                      </span>
+                    )}
+                    {verResult?.verdict && (
+                      <span className="px-2 py-0.5 rounded border border-[#D4A359]/40 bg-[#D4A359]/10 text-[#E6BC78] uppercase text-[10px]">
+                        {verResult.verdict}
+                      </span>
+                    )}
+                  </div>
+                  {verMsg && <div className="text-[#ECEAE4]">{verMsg}</div>}
+                  {verResult && !verResult.can_refine && (
+                    <div className="text-[#E5A93C] text-[10px]">
+                      Generate/preview a profile in this session first to enable Refine from Verification.
+                    </div>
                   )}
-                  {verResult?.residual != null && (
-                    <span className="px-2 py-0.5 rounded border border-[#7AA2D4]/40 bg-[#7AA2D4]/10 text-[#ECEAE4]">
-                      Model residual: {verResult.residual.toFixed(2)} dB
-                    </span>
+                  {refineSummary && (
+                    <div className="border-t border-[#1E2025] pt-2 space-y-1.5">
+                      <div className="text-[10px] uppercase tracking-wider text-[#E6BC78]">
+                        Refinement Applied (Pass {refineSummary.pass}) · Max ±{refineSummary.maxTrimDb.toFixed(2)} dB
+                        {refineSummary.saved ? ` · Saved '${refineSummary.saved}'` : ''}
+                        {refineSummary.pushed ? ' · Reloaded on Engine' : ''}
+                      </div>
+                      {refineSummary.changes.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {refineSummary.changes.map((c) => (
+                            <span
+                              key={c.out}
+                              className="px-1.5 py-0.5 rounded border border-[#24272D] bg-[#0F1114] text-[10px] text-[#ECEAE4]"
+                            >
+                              {c.name}: RMS {c.rms_db.toFixed(2)} dB (max ±{c.max_db.toFixed(1)})
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
-                  {verResult?.dev_sum != null && (
-                    <span className="px-2 py-0.5 rounded border border-[#A78BFA]/40 bg-[#A78BFA]/10 text-[#ECEAE4]">
-                      Sum RMS: {verResult.dev_sum.toFixed(2)} dB
-                    </span>
-                  )}
-                  {verResult?.verdict && (
-                    <span className="px-2 py-0.5 rounded border border-[#D4A359]/40 bg-[#D4A359]/10 text-[#E6BC78] uppercase text-[10px]">
-                      {verResult.verdict}
-                    </span>
-                  )}
-                  {verMsg && <span className="text-[#8C8F96]">{verMsg}</span>}
                 </div>
               )}
             </div>

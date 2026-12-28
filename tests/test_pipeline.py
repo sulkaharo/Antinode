@@ -49,15 +49,17 @@ def test_design_verify_and_refine_pipeline_end_to_end():
     assert ver["curve"]["achieved"] is not None
     assert ver["curve"]["sum"] is not None
 
-    refined, ba = pipeline.refine_profile(
+    refined, ba, changes = pipeline.refine_profile(
         res["corrs"],
         ver["achieved"],
         target_name="Vocal clarity",
         n_positions=1,
         role_by_ch={0: "main", 1: "main"},
+        name_by_ch={0: "FL", 1: "FR"},
     )
     assert set(refined.keys()) == {0, 1}
     assert ba and len(ba["f"]) > 50
+    assert len(changes) == 2 and all("max_db" in c and "rms_db" in c for c in changes)
 
 
 def test_analyze_sweep_and_level_recordings():

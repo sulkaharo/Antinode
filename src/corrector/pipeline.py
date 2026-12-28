@@ -399,8 +399,13 @@ def refine_profile(
     damping: float | None = None,
     n_positions: int = 1,
     role_by_ch: dict[int, str] | None = None,
-) -> tuple[dict, dict | None]:
-    """Fold a measured verification residual back into `corrs` with damping and seat weighting."""
+    name_by_ch: dict[int, str] | None = None,
+) -> tuple[dict, dict | None, list[dict[str, Any]]]:
+    """Fold a measured verification residual back into `corrs` with damping and seat weighting.
+
+    Returns (refined_corrs, before_after, changes) where `changes` lists the per-channel
+    magnitude delta (RMS and max dB) actually applied by this refinement pass.
+    """
     from .design import refine_from_measured
     from .tune import DAMPING
 
@@ -415,8 +420,29 @@ def refine_profile(
         damping=float(DAMPING if damping is None else damping),
         seat_weighted=int(n_positions) > 1,
     )
+    names = name_by_ch or {}
+    changes: list[dict[str, Any]] = []
+    for ch in sorted(refined):
+        old_c = corrs.get(ch)
+        new_c = refined[ch]
+        if (
+            old_c is not None
+            and getattr(old_c, "predicted_db", None) is not None
+            and getattr(new_c, "predicted_db", None) is not None
+        ):
+            f = np.asarray(new_c.freqs, float)
+            diff = np.asarray(new_c.predicted_db, float) - np.asarray(old_c.predicted_db, float)
+            band = (f >= 40.0) & (f <= 16000.0) & np.isfinite(diff)
+            if band.any():
+                d = diff[band]
+                changes.append({
+                    "out": int(ch),
+                    "name": names.get(ch) or f"Ch {ch + 1}",
+                    "rms_db": round(float(np.sqrt(np.mean(d ** 2))), 2),
+                    "max_db": round(float(np.max(np.abs(d))), 2),
+                })
     ba = build_before_after(refined, tgt_fn, role_by_ch)
-    return refined, ba
+    return refined, ba, changes
 
 
 def analyze_sweep_recording(

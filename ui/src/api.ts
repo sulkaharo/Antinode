@@ -201,6 +201,8 @@ export const api = {
       pushed?: boolean
       push_error?: string
       refine_passes?: number
+      max_trim_db?: number
+      changes?: Array<{ out: number; name: string; rms_db: number; max_db: number }>
       before_after?: { f: number[]; before: number[]; after: number[]; target: number[] } | null
       error?: string
     }>('/api/app/verify/refine', {
