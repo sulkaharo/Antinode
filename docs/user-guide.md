@@ -48,10 +48,11 @@ using the Studio UI and 7-inch touch screen day to day.
    This automatically configures the Pi end-to-end: boot config (audio, Touch Display 2, and
    detected 8xIN+8xOUT / DAC8x HATs), CPU core isolation & real-time tuning, Python via `uv`,
    CamillaDSP, `antinode-tee`, AirPlay/Bluetooth/UPnP, the 7-inch touch screen renderer, the Studio
-   Web UI, and all system services (ports 80 and 8080).
+   Web UI, self-signed HTTPS (`openssl` on port 443), and all system services (ports 80, 443, and 8080).
 3. Reboot once (`sudo reboot`) so the boot and CPU-isolation settings take effect.
-4. Open **`http://antinode.local`** (or `http://<pi-ip>:8080`) in any browser on your phone,
-   tablet, Mac, or PC.
+4. Open **`https://antinode.local`** (recommended — HTTPS is required for Browser Mic
+   calibration; accept the local self-signed certificate once) or **`http://antinode.local`**
+   in any browser on your phone, tablet, Mac, or PC.
 
 ---
 
@@ -100,8 +101,12 @@ need to configure this once.
 
 ## 3. Measuring Your Room (`Calibrate → Measurements`)
 
-Plug your calibrated USB microphone (e.g. **miniDSP UMIK-1**) directly into any USB port on the
-Raspberry Pi.
+You can plug your calibrated USB microphone (e.g. **miniDSP UMIK-1**) into **either**:
+- **Your laptop / phone (`Browser Mic`, recommended)** — open **`https://antinode.local`**, plug
+  the mic into your laptop at the listening seat (no long USB cable back to the Pi needed), and
+  select **Browser Mic**.
+- **The Raspberry Pi directly (`Engine Mic`)** — plug the mic into any USB port on the Pi and
+  select **Engine Mic**.
 
 ### Before you sweep
 - Mount the mic on a stand/tripod at **seated ear height** at your main listening position.
@@ -112,18 +117,25 @@ Raspberry Pi.
 - Keep the room quiet (turn off fans/AC if possible).
 
 ### Capturing the measurement
-1. Open **Calibrate → Measurements**.
-2. Under **Live Room Capture**, click **`Refresh Mics`** and select your USB mic (UMIK mics are
-   sorted to the top with a `★`).
+1. Open **Calibrate → Measurements** and choose **Browser Mic** or **Engine Mic**.
+2. Click **`Refresh Mics`** and select your calibrated USB mic (UMIK mics are sorted to the top
+   with a `★`).
 3. Click **`Upload`** next to **Mic Calibration (.txt)** and choose your mic's calibration file —
-   it uploads straight to the Pi (`~/.corrector/mic-cal/`) and is remembered for future sessions.
-4. Choose **Seats** (`5` recommended for multi-seat averaging and low-frequency mode control; `1`
+   it uploads straight to the Pi (`~/.corrector/mic-cal/`) and is automatically applied to all
+   designs and verifications.
+4. Click **`Level Check`** first (required before sweeping — this protects your speakers from
+   uncalibrated full-volume sweeps):
+   - Antinode plays band-limited pink-noise bursts across every speaker, automatically stepping
+     up in `+6 dB` increments until every speaker clears 12 dB SNR above the room's noise floor.
+   - It computes role-separated per-speaker trims (keeping mains and subwoofer in their own bands),
+     saves them to your routing, and sets a safe calibrated sweep level (`Sweep: -XX dBFS`).
+5. Choose **Seats** (`5` recommended for multi-seat averaging and low-frequency mode control; `1`
    for a quick single-seat check) and **Sweep** length (`4s` is the sweet spot).
-5. Click **`Capture Position 1`**:
+6. Click **`Capture Position 1`**:
    - Antinode pauses normal playback, sweeps each configured speaker through the Pi's clock, and
      lights up position **1** on the seat map.
    - Move the mic ~40 cm to each remaining seat position (**2–5**) and repeat.
-6. Enter a descriptive name (e.g. `Living Room 7.1`) and click **`Save`**.
+7. Enter a descriptive name (e.g. `Living Room 7.1`) and click **`Save`**.
 
 ### Reading the Room Diagnosis
 
@@ -141,11 +153,12 @@ Diagnosis** list underneath:
 
 ---
 
-## 4. Generating a Correction Profile (`Calibrate → Generate`)
+## 4. Generating & Auto-Tuning a Correction Profile (`Calibrate → Generate`)
 
 1. Open **Calibrate → Generate**.
 2. **01 · Source Measurement**: pick the measurement you just saved.
-3. **02 · Target Curve**: pick the tonal balance you prefer:
+3. **02 · Target Curve**: pick the tonal balance you prefer (the target curve previews live on the
+   chart):
    - **`Vocal clarity`** / **`Harman`** / **`B&K`**: natural, slightly warm downward in-room tilt
      (great starting points for most living rooms).
    - **`Gentle tilt`** / **`Flat`**: neutral studio reference.
@@ -155,14 +168,31 @@ Diagnosis** list underneath:
      slightly (`75–85%`) if you prefer a lighter touch.
    - **Max Boost (`+6.0 dB`)**: caps how much gain the filter may add in dips so amplifiers and
      woofers are never overdriven.
-5. **Advanced realization** *(optional — defaults are optimal for 99% of rooms)*:
+5. **03 · Profile Name**: pre-filled automatically as `<measurement> (<target>)` (e.g.
+   `7.1 (Vocal clarity)`), or type any name you like (leave blank for preview-only without saving).
+6. **Advanced realization** *(optional — defaults are optimal for 99% of rooms)*:
    - **`Fixed-Pole Parallel (0 ms)`** *(default)*: zero filter latency — ideal for movies/TV lip
-     sync while still delivering full magnitude + modal + phase correction.
+     sync while still delivering full magnitude, CAP modal decay, and subwoofer crossover alignment.
    - **`Mixed-Phase FIR (22 ms)`**: classic linear/excess-phase FIR convolution.
-6. Click **`Preview Correction`** to inspect the predicted **Before / After / Target** response.
-7. Enter a **Profile Name** (e.g. `Living Room 7.1`), then click **`Design & Save Profile`**.
-8. Open **Calibrate → Library** anytime to inspect a profile's channel-averaged **Filter Response**
-   curve or delete unused profiles.
+7. Click **`Design & Save Profile`**:
+   - A live progress bar tracks each stage (CAP room modes → parallel multicore channel design →
+     L–C–R / surround pair & crossover phase alignment → saving; ~10 s for 7.1 on a Pi 5).
+8. **Closed-Loop Auto-Tune** *(recommended)*:
+   - Leave your mic at the main listening position and click **`Auto-Tune`** (choose **Browser
+     Mic** or **Engine Mic** right next to the button).
+   - Antinode sweeps every speaker **plus the full-system Acoustic Sum** through the active
+     correction, plots the **Verified Full System (Mains + Sub)** curve (green) directly against
+     your target, automatically refines both the mains residual (seat-weighted so multi-seat
+     captures never overfit one chair) and the subwoofer-to-mains bass balance, reloads the Pi, and
+     re-verifies up to 3 passes — stopping automatically on convergence (`< 0.15 dB`) or reverting
+     to the best pass if a pass ever regresses.
+   - A green **`Saved & Active: '<name>'`** badge confirms the final profile is saved and playing.
+   - You can also click **`Verify Only`** anytime to measure the running profile without modifying
+     it.
+9. Open **Calibrate → Library** anytime to inspect a profile's **Room Response** (including its
+   saved **Verified Full System** curve), solo individual speakers on the **Per-Channel Correction
+   Filters (Parallel Bank + CAP Modes)** chart, view per-speaker alignment delays and CAP modal
+   counts, or delete unused profiles.
 
 ---
 
