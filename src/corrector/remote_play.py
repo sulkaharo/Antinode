@@ -289,7 +289,7 @@ def _follow_direct_mode() -> str:
     import time as _t
     global _DIRECT_AT
     from . import direct, feeder
-    if not STATE.want_playback or _measuring() or not PLAY.primary.running():
+    if not STATE.want_playback or _measuring() or feeder.held_for_measure() or not PLAY.primary.running():
         return ""
     want = direct.engine_capture(STATE.capture)
     # The COMPOSED answer, not the latency half of it. Asking only `profile_for` is what restarted
