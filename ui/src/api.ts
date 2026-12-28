@@ -87,6 +87,11 @@ export const api = {
       body: JSON.stringify({ name, on_remote }),
     }),
 
+  getTargetCurve: (name: string) =>
+    req<{ name: string; description: string; f: number[]; db: number[] }>(
+      `/api/app/target?name=${encodeURIComponent(name)}`
+    ),
+
   getMeasurement: (name: string) =>
     req<MeasurementDetail>(`/api/app/measurements/${encodeURIComponent(name)}`),
 

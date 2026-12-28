@@ -57,6 +57,20 @@ export function CalibrateView({ state, onRefresh }: Props) {
     Array<{ out: number; name: string; level_db: number | null; snr_db: number | null; trim_db: number | null }>
   >([])
   const [saveMeasName, setSaveMeasName] = useState('')
+  const [targetCurve, setTargetCurve] = useState<{
+    name: string
+    description: string
+    f: number[]
+    db: number[]
+  } | null>(null)
+
+  useEffect(() => {
+    if (!target) return
+    api
+      .getTargetCurve(target)
+      .then(setTargetCurve)
+      .catch(() => setTargetCurve(null))
+  }, [target])
 
   const loadMeasureSetup = async () => {
     try {
@@ -327,6 +341,11 @@ export function CalibrateView({ state, onRefresh }: Props) {
                   </button>
                 ))}
               </div>
+              {targetCurve?.description && (
+                <div className="mt-2 text-[11px] text-[#7C8089] leading-snug">
+                  {targetCurve.description}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-4 pt-1">
@@ -424,18 +443,41 @@ export function CalibrateView({ state, onRefresh }: Props) {
           </div>
 
           <div className="lg:col-span-7 rounded-lg studio-panel p-5 space-y-3">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7C8089]">
-              Predicted Room Response (Before / After)
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7C8089]">
+                Predicted Room Response (Before / After / Target)
+              </div>
+              <span className="font-mono-tech text-[10px] text-[#D4A359]">
+                Target: {target}
+              </span>
             </div>
             <FreqChart
               height={340}
-              emptyText="Run Preview Correction or Design & Save to compute Before / After"
+              emptyText="Select a target curve or run Preview Correction"
               series={
                 designBA
                   ? [
                       { label: 'Before', f: designBA.f, db: designBA.before, color: '#E06C65', width: 1.5 },
                       { label: 'After', f: designBA.f, db: designBA.after, color: '#7AA2D4', width: 2.1 },
-                      { label: 'Target', f: designBA.f, db: designBA.target, color: '#D4A359', width: 1.2, dashed: true },
+                      {
+                        label: `Target (${target})`,
+                        f: targetCurve?.f || designBA.f,
+                        db: targetCurve?.db || designBA.target,
+                        color: '#D4A359',
+                        width: 1.5,
+                        dashed: true,
+                      },
+                    ]
+                  : targetCurve
+                  ? [
+                      {
+                        label: `Target (${targetCurve.name})`,
+                        f: targetCurve.f,
+                        db: targetCurve.db,
+                        color: '#D4A359',
+                        width: 1.8,
+                        dashed: true,
+                      },
                     ]
                   : []
               }

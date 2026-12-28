@@ -507,6 +507,19 @@ class AppBridge:
             "spectrum": spec_out,
         }
 
+    def target_curve(self, name: str) -> dict:
+        tname = str(name or _targets.DEFAULT)
+        grid = np.geomspace(20.0, 20000.0, 140)
+        fn = _targets.target_fn(tname)
+        db = fn(grid)
+        desc = str(getattr(_targets, "DESCRIPTIONS", {}).get(tname, "") or "")
+        return {
+            "name": tname,
+            "description": desc,
+            "f": [round(float(x), 1) for x in grid],
+            "db": [round(float(y), 2) for y in db],
+        }
+
     def measurement_detail(self, name: str) -> dict:
         positions, groups, _arrivals, fs, cal_path, _lat = _store.load_measurement(name)
         curves = []
@@ -1022,6 +1035,8 @@ def handle_api_get(bridge: AppBridge, path: str, qs: dict) -> tuple[int, Any] | 
     if path.startswith("/api/app/profiles/") and path.endswith("/curves"):
         nm = urllib.parse.unquote(path[len("/api/app/profiles/"):-len("/curves")])
         return 200, bridge.profile_curves(nm)
+    if path == "/api/app/target":
+        return 200, bridge.target_curve((qs.get("name") or [""])[0])
     if path == "/api/app/measurements":
         return 200, {"measurements": _store.list_measurements()}
     if path.startswith("/api/app/measurements/"):

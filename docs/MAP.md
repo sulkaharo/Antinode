@@ -21,7 +21,7 @@ Two rules that go with it:
 * `remote.py` -- 1430 lines
 * `design.py` -- 1403 lines
 * `gui_feat_routing.py` -- 1289 lines
-* `web_app.py` -- 1216 lines
+* `web_app.py` -- 1231 lines
 * `export.py` -- 1215 lines
 * `parallel.py` -- 1148 lines
 * `hardware.py` -- 1025 lines
@@ -576,7 +576,7 @@ Closing the loop: measure the corrected system, and let what it says change the 
 
 `deviation_db`, `Alignment`, `align_crossover`, `Pass`, `Run`, `decide`
 
-### `web_app.py` (1216 lines)
+### `web_app.py` (1231 lines)
 
 Clean local web backend (BFF) for the modern Antinode Web/Desktop UI.
 
