@@ -273,14 +273,42 @@ def design_profile(
     except Exception:
         pass
 
-    # 5. Inter-channel level trims & arrival delays
+    # 5. Inter-channel level trims, arrival delays, and acoustic crossover alignment
     gains, delays = inter_channel_align(corrs, fs, arrivals or None)
+    xo_align_info = None
+    sub_ch = next((ch for ch in corrs if roles.get(ch) == "sub"), None)
+    if sub_ch is not None and {0, 1} <= set(ch_to_irs) and sub_ch in ch_to_irs:
+        try:
+            from dataclasses import replace as _replace
+            from .tune import align_crossover
+            n_min = min(len(ch_to_irs[0][0]), len(ch_to_irs[1][0]), len(ch_to_irs[sub_ch][0]))
+            ir_main = 0.5 * (np.asarray(ch_to_irs[0][0][:n_min], float) + np.asarray(ch_to_irs[1][0][:n_min], float))
+            ir_sub = np.asarray(ch_to_irs[sub_ch][0][:n_min], float)
+            xo_hz = float(xo_map.get(sub_ch, 80.0))
+            al = align_crossover(ir_main, ir_sub, fs, xo_hz, search_ms=8.0, step_ms=0.1)
+            if al.improvement_db > 0.3:
+                delays = dict(delays or {})
+                delays[sub_ch] = float(delays.get(sub_ch, 0.0)) + float(al.delay_ms)
+                min_d = min(delays.values()) if delays else 0.0
+                if min_d < 0.0:
+                    delays = {k: round(float(v - min_d), 3) for k, v in delays.items()}
+                if al.invert:
+                    corrs[sub_ch] = _replace(corrs[sub_ch], fir=-np.asarray(corrs[sub_ch].fir, float))
+                xo_align_info = {
+                    "delay_ms": round(float(al.delay_ms), 2),
+                    "invert": bool(al.invert),
+                    "improvement_db": round(float(al.improvement_db), 2),
+                }
+        except Exception:
+            pass
+
     ba = build_before_after(corrs, tgt_fn, roles)
 
     return {
         "corrs": corrs,
         "gains": gains,
         "delays": delays,
+        "crossover_align": xo_align_info,
         "cap_by_ch": cap_by_ch,
         "mask_by_ch": mask_by_ch,
         "before_after": ba,
@@ -299,6 +327,7 @@ def score_verification(
     cal_path: str = "",
     target_name: str = "Vocal clarity",
     role_by_ch: dict[int, str] | None = None,
+    highpass_hz_by_ch: dict[int, float] | None = None,
     predicted_corrs: dict | None = None,
     prev_best_dev: float | None = None,
 ) -> dict[str, Any]:
@@ -308,6 +337,7 @@ def score_verification(
     from .tune import CONVERGED_DB, REGRESSED_DB, deviation_db
 
     roles = role_by_ch or {}
+    hp_map = highpass_hz_by_ch or {}
     corrs = predicted_corrs or {}
     tgt_fn = _targets.target_fn(target_name) if target_name in _targets.TARGETS else default_target
     cal = None
@@ -334,6 +364,7 @@ def score_verification(
     sum_curve = None
     sum_dev = None
     sum_bands = None
+    sub_band_err_db = None
 
     for gi, ir in irs.items():
         if gi >= len(groups) or ir is None:
@@ -351,13 +382,24 @@ def score_verification(
         fm = f[m]
         db_s = smooth_variable_octave(fm, db[m], frac_lo=12.0, frac_hi=3.0, f_hi=2000.0, domain="db")
         if is_sum:
-            sum_dev = round(float(deviation_db(fm, db_s, tgt_fn)), 2)
+            sum_dev = round(float(deviation_db(fm, db_s, tgt_fn, band=(30.0, 16000.0))), 2)
             sum_curve = smooth_erb(grid, np.interp(grid, fm, db_s), "db")
             sum_bands = _band_sample(grid, sum_curve)
+            # Signed bass balance (30-80 Hz) relative to target, level-aligned in 200-2000 Hz
+            tgt_grid = np.asarray(tgt_fn(grid), float)
+            err_grid = sum_curve - tgt_grid
+            mid_g = (grid >= 200.0) & (grid <= 2000.0)
+            if mid_g.any():
+                err_grid = err_grid - float(np.median(err_grid[mid_g]))
+            sub_g = (grid >= 30.0) & (grid <= 80.0)
+            if sub_g.any():
+                sub_band_err_db = round(float(np.mean(err_grid[sub_g])), 2)
             continue
         ch = int(g[0])
         achieved_by_ch[ch] = (fm, db_s)
-        ch_dev = round(float(deviation_db(fm, db_s, tgt_fn)), 2)
+        hp_hz = float(hp_map.get(ch, 0.0))
+        score_lo = max(40.0, hp_hz * 1.25) if hp_hz > 0 else 40.0
+        ch_dev = round(float(deviation_db(fm, db_s, tgt_fn, band=(score_lo, 16000.0))), 2)
         if roles.get(ch) != "sub":
             devs.append(ch_dev)
         ch_resid = None
@@ -368,7 +410,7 @@ def score_verification(
             mid = (fm >= 200) & (fm <= 2000)
             if mid.any():
                 r = r - np.median(r[mid])
-            mb = (fm >= 40) & (fm <= 16000)
+            mb = (fm >= score_lo) & (fm <= 16000)
             if mb.any():
                 ch_resid = round(float(np.sqrt(np.mean(r[mb] ** 2))), 2)
                 resid.append(ch_resid)
@@ -404,6 +446,7 @@ def score_verification(
         "achieved": achieved_by_ch,
         "dev_target": dev_target,
         "dev_sum": sum_dev,
+        "sub_band_err_db": sub_band_err_db,
         "residual": residual,
         "verdict": verdict,
         "cal_loaded": cal is not None,
@@ -429,26 +472,59 @@ def refine_profile(
     n_positions: int = 1,
     role_by_ch: dict[int, str] | None = None,
     name_by_ch: dict[int, str] | None = None,
+    sub_band_err_db: float | None = None,
 ) -> tuple[dict, dict | None, list[dict[str, Any]]]:
     """Fold a measured verification residual back into `corrs` with damping and seat weighting.
+
+    Also automatically trims the subwoofer filter level from the full-system Acoustic Sum's
+    30-80 Hz balance (`sub_band_err_db`), bounded by available sub filter headroom.
 
     Returns (refined_corrs, before_after, changes) where `changes` lists the per-channel
     magnitude delta (RMS and max dB) actually applied by this refinement pass.
     """
+    from dataclasses import replace as _replace
     from .design import refine_from_measured
     from .tune import DAMPING
 
+    damp = float(DAMPING if damping is None else damping)
+    roles = role_by_ch or {}
     tgt_fn = _targets.target_fn(target_name) if target_name in _targets.TARGETS else default_target
+    # Refine non-sub channels with per-channel residual; sub level is integrated against Acoustic Sum
+    main_achieved = {ch: v for ch, v in achieved.items() if roles.get(ch) != "sub"}
     refined = refine_from_measured(
         corrs,
-        achieved,
+        main_achieved if main_achieved else achieved,
         tgt_fn,
         max_trim_db=3.0,
         max_boost_db=float(max_boost_db),
         no_boost_mask=no_boost_mask or None,
-        damping=float(DAMPING if damping is None else damping),
+        damping=damp,
         seat_weighted=int(n_positions) > 1,
     )
+
+    # Automatic subwoofer-to-mains bass balance from Acoustic Sum (30-80 Hz)
+    sub_ch = next((ch for ch in refined if roles.get(ch) == "sub"), None)
+    if sub_ch is not None and sub_band_err_db is not None and abs(float(sub_band_err_db)) > 0.35:
+        c_sub = refined[sub_ch]
+        fir = np.asarray(c_sub.fir, float)
+        nfft = 1 << 16
+        H_sub = 20.0 * np.log10(np.abs(np.fft.rfft(fir, nfft)) + 1e-12)
+        f_sub = np.fft.rfftfreq(nfft, 1.0 / float(c_sub.fs))
+        pb = (f_sub >= 25.0) & (f_sub <= 100.0)
+        peak_sub_db = float(np.max(H_sub[pb])) if pb.any() else 0.0
+        headroom = float(max_boost_db) - peak_sub_db
+        want_trim = float(np.clip(-float(sub_band_err_db) * damp, -3.5, 3.5))
+        applied_trim = min(want_trim, max(0.0, headroom)) if want_trim > 0 else want_trim
+        if abs(applied_trim) > 0.15:
+            scale = 10.0 ** (applied_trim / 20.0)
+            new_fir = fir * scale
+            pred = (
+                np.asarray(c_sub.predicted_db, float) + applied_trim
+                if getattr(c_sub, "predicted_db", None) is not None
+                else None
+            )
+            refined[sub_ch] = _replace(c_sub, fir=new_fir, predicted_db=pred)
+
     names = name_by_ch or {}
     changes: list[dict[str, Any]] = []
     for ch in sorted(refined):
@@ -461,7 +537,9 @@ def refine_profile(
         ):
             f = np.asarray(new_c.freqs, float)
             diff = np.asarray(new_c.predicted_db, float) - np.asarray(old_c.predicted_db, float)
-            band = (f >= 40.0) & (f <= 16000.0) & np.isfinite(diff)
+            lo = 25.0 if roles.get(ch) == "sub" else 40.0
+            hi = 120.0 if roles.get(ch) == "sub" else 16000.0
+            band = (f >= lo) & (f <= hi) & np.isfinite(diff)
             if band.any():
                 d = diff[band]
                 changes.append({

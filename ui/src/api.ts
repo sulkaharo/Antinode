@@ -233,8 +233,10 @@ export interface VerifyOutcome {
   ok: boolean
   dev_target?: number | null
   dev_sum?: number | null
+  sub_band_err_db?: number | null
   residual?: number | null
   verdict?: 'verified' | 'improved' | 'converged' | 'regressed'
+  reverted?: boolean
   can_refine?: boolean
   refine_passes?: number
   curve?: { f: number[]; achieved: number[] | null; sum: number[] | null } | null

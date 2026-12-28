@@ -672,11 +672,15 @@ class AppBridge:
                     "code_stamp": _code_stamp(),
                     "delays": {str(k): round(float(v), 3) for k, v in (delays or {}).items()},
                     "cap": {str(k): v for k, v in cap_by_ch.items()},
+                    "crossover_align": out.get("crossover_align"),
                     "ba": ba,
                 }
                 self._last_design = {
                     "corrs": corrs,
                     "meta": meta_out,
+                    "best_corrs": dict(corrs),
+                    "best_meta": dict(meta_out),
+                    "best_score": None,
                     "save_name": save_name,
                     "tgt_name": tgt_name,
                     "max_boost": max_boost,
@@ -1405,26 +1409,74 @@ class AppBridge:
         """Score a corrected re-measurement via `pipeline.score_verification` and update session state."""
         from . import pipeline as _pipe
 
+        hp_by_ch: dict[int, float] = {}
+        try:
+            cfg = self.rt().get_config()
+            if cfg is not None:
+                cfg.normalise()
+                hp_by_ch = {
+                    int(s.out): float(s.highpass.freq or 0.0)
+                    for s in cfg.strips
+                    if s.highpass is not None
+                }
+        except Exception:
+            pass
+
         last = self._last_design or {}
+        prev_best = last.get("best_score") if last.get("best_score") is not None else last.get("best_dev_target")
         scored = _pipe.score_verification(
             irs, groups, fs,
             cal_path=cal_path,
             target_name=tgt_name,
             role_by_ch=role_by_ch,
+            highpass_hz_by_ch=hp_by_ch,
             predicted_corrs=last.get("corrs"),
-            prev_best_dev=last.get("best_dev_target"),
+            prev_best_dev=prev_best,
         )
         dev_target = scored["dev_target"]
-        prev_best = last.get("best_dev_target")
-        if dev_target is not None and (prev_best is None or dev_target < prev_best) and self._last_design is not None:
-            self._last_design["best_dev_target"] = dev_target
+        dev_sum = scored["dev_sum"]
+        score_now = dev_sum if dev_sum is not None else dev_target
+        verdict = scored["verdict"]
+        reverted = False
+
+        if self._last_design is not None and score_now is not None:
+            from .tune import CONVERGED_DB, REGRESSED_DB
+            if prev_best is not None:
+                delta = prev_best - score_now
+                if delta >= CONVERGED_DB:
+                    verdict = "improved"
+                elif delta < -REGRESSED_DB:
+                    verdict = "regressed"
+                else:
+                    verdict = "converged"
+            if prev_best is None or score_now < prev_best:
+                self._last_design["best_score"] = score_now
+                self._last_design["best_dev_target"] = dev_target
+                self._last_design["best_corrs"] = dict(self._last_design["corrs"])
+                self._last_design["best_meta"] = dict(self._last_design["meta"])
+            elif verdict == "regressed" and self._last_design.get("best_corrs"):
+                # Automatic safeguard: revert to the best pass and reload on engine
+                self._last_design["corrs"] = dict(self._last_design["best_corrs"])
+                self._last_design["meta"] = dict(self._last_design["best_meta"])
+                save_nm = str(self._last_design.get("save_name") or "").strip()
+                if save_nm:
+                    try:
+                        _store.save_profile(save_nm, self._last_design["corrs"], self._last_design["meta"])
+                        if self.host:
+                            transfer(self._local, self.rt(), save_nm, play=True)
+                        else:
+                            self.rt().play(save_nm)
+                    except Exception:
+                        pass
+                reverted = True
 
         self._last_verify = {
             "achieved": scored["achieved"],
             "dev_target": dev_target,
-            "dev_sum": scored["dev_sum"],
+            "dev_sum": dev_sum,
+            "sub_band_err_db": scored.get("sub_band_err_db"),
             "residual": scored["residual"],
-            "verdict": scored["verdict"],
+            "verdict": verdict,
             "curve": scored["curve"],
             "target": tgt_name,
             "fs": fs,
@@ -1443,9 +1495,11 @@ class AppBridge:
                 "cal_path": cal_path,
                 "cal_loaded": scored.get("cal_loaded"),
                 "dev_target": dev_target,
-                "dev_sum": scored["dev_sum"],
+                "dev_sum": dev_sum,
+                "sub_band_err_db": scored.get("sub_band_err_db"),
                 "residual": scored["residual"],
-                "verdict": scored["verdict"],
+                "verdict": verdict,
+                "reverted": reverted,
                 "avg_bands": scored.get("avg_bands"),
                 "sum_bands": scored.get("sum_bands"),
                 "per_channel": scored.get("per_channel"),
@@ -1453,9 +1507,9 @@ class AppBridge:
             }
             (vdir / "last_verify.json").write_text(json.dumps(snap, indent=2), encoding="utf-8")
             print(
-                f"  verify: profile={snap['profile']!r} mode={snap['mode']} cal={snap['cal_loaded']} "
-                f"dev_target={dev_target} dev_sum={scored['dev_sum']} residual={scored['residual']} "
-                f"120Hz={(scored.get('avg_bands') or {}).get('120')}",
+                f"  verify: profile={snap['profile']!r} cal={snap['cal_loaded']} "
+                f"dev_target={dev_target} dev_sum={dev_sum} sub_err={scored.get('sub_band_err_db')} "
+                f"verdict={verdict} reverted={reverted}",
                 flush=True,
             )
         except Exception:
@@ -1463,9 +1517,11 @@ class AppBridge:
         return {
             "ok": True,
             "dev_target": dev_target,
-            "dev_sum": scored["dev_sum"],
+            "dev_sum": dev_sum,
+            "sub_band_err_db": scored.get("sub_band_err_db"),
             "residual": scored["residual"],
-            "verdict": scored["verdict"],
+            "verdict": verdict,
+            "reverted": reverted,
             "can_refine": bool(self._last_design and scored["achieved"]),
             "refine_passes": int((self._last_design or {}).get("refine_passes", 0)),
             "curve": scored["curve"],
@@ -1686,6 +1742,7 @@ class AppBridge:
             n_positions=int(last.get("n_positions", 1)),
             role_by_ch=last.get("role_by_ch") or {},
             name_by_ch=last.get("name_by_ch") or {},
+            sub_band_err_db=ver.get("sub_band_err_db"),
         )
         last["corrs"] = refined
         last["refine_passes"] = int(last.get("refine_passes", 0)) + 1

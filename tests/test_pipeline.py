@@ -62,6 +62,36 @@ def test_design_verify_and_refine_pipeline_end_to_end():
     assert len(changes) == 2 and all("max_db" in c and "rms_db" in c for c in changes)
 
 
+def test_refine_profile_auto_trims_sub_from_acoustic_sum():
+    """When Acoustic Sum is -3 dB below target in 30-80 Hz and sub has headroom, refine lifts the sub."""
+    from dataclasses import replace as _replace
+    from corrector import targets
+    from corrector.parallel import design_channel_parallel
+
+    fs = 48000
+    ir_main = _synthetic_ir(fs, 100, 0.2)
+    ir_sub = _synthetic_ir(fs, 120, 0.1)
+    tgt_fn = targets.target_fn("Vocal clarity")
+    c_main = design_channel_parallel([ir_main], fs, target_fn=tgt_fn, taps=4096)
+    c_sub = design_channel_parallel([ir_sub], fs, target_fn=tgt_fn, taps=4096)
+    # Give sub plenty of headroom (-12 dB) like a real subwoofer attenuated to match mains
+    c_sub = _replace(c_sub, fir=np.asarray(c_sub.fir, float) * (10.0 ** (-12.0 / 20.0)))
+
+    refined, _ba, changes = pipeline.refine_profile(
+        {0: c_main, 1: c_sub},
+        achieved={0: (c_main.freqs, c_main.predicted_db)},
+        target_name="Vocal clarity",
+        max_boost_db=6.0,
+        role_by_ch={0: "main", 1: "sub"},
+        name_by_ch={0: "FL", 1: "SUB"},
+        sub_band_err_db=-3.0,
+    )
+    ratio_db = 20.0 * np.log10(np.linalg.norm(refined[1].fir) / np.linalg.norm(c_sub.fir))
+    # Damping=0.7 * 3.0 dB = +2.1 dB lift on the sub
+    assert 1.8 <= ratio_db <= 2.4
+    assert any(c["name"] == "SUB" and c["max_db"] >= 1.8 for c in changes)
+
+
 def test_analyze_sweep_and_level_recordings():
     from corrector.sweep import make_sweep, staggered_excitation
 

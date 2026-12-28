@@ -17,6 +17,7 @@ import {
   type BrowserMicDevice,
 } from '../utils/browserMic'
 import {
+  runAutoTuneWithMic,
   runCaptureWithMic,
   runLevelCheckWithMic,
   runVerifyWithMic,
@@ -328,6 +329,48 @@ export function CalibrateView({ state, onRefresh }: Props) {
       )
     } catch (e: any) {
       setVerMsg(`Verify failed: ${e?.message || e}`)
+    } finally {
+      setVerPct(null)
+    }
+  }
+
+  const runAutoTune = async () => {
+    const mic: MicSource | null =
+      activeMic || (browserMicSupported() ? { kind: 'browser', id: selBrowserMic } : null)
+    if (!mic) {
+      setVerMsg('Select a microphone in Measurements (or open over HTTPS for Browser Mic).')
+      return
+    }
+    setVerPct(0)
+    setVerMsg('Starting closed-loop Auto-Tune...')
+    try {
+      const summary = await runAutoTuneWithMic(
+        mic,
+        {
+          duration: 3,
+          calFile: selCal,
+          target,
+          saveName: profileName.trim() || undefined,
+          nSpeakers: mSetup?.speakers?.length || 8,
+          maxPasses: 3,
+        },
+        (pct, msg) => {
+          setVerPct(pct)
+          setVerMsg(msg)
+        },
+        (v) => setVerResult(v)
+      )
+      setVerResult(summary.lastVerify)
+      if (summary.lastBeforeAfter) setDesignBA(summary.lastBeforeAfter)
+      if (summary.lastRefine) setRefineSummary(summary.lastRefine)
+      const deltaStr =
+        summary.initialScore != null && summary.finalScore != null
+          ? ` (${summary.initialScore.toFixed(2)} → ${summary.finalScore.toFixed(2)} dB RMS)`
+          : ''
+      setVerMsg(`Auto-Tune finished${deltaStr}: ${summary.stoppedReason}`)
+      await onRefresh(true)
+    } catch (e: any) {
+      setVerMsg(`Auto-Tune failed: ${e?.message || e}`)
     } finally {
       setVerPct(null)
     }
@@ -673,11 +716,19 @@ export function CalibrateView({ state, onRefresh }: Props) {
                     </button>
                   </div>
                   <button
+                    onClick={runAutoTune}
+                    disabled={verPct !== null || refining || jobPct !== null}
+                    className="px-3 py-1.5 rounded-md bg-[#4ADE80] hover:bg-[#6EE7A0] disabled:opacity-40 text-[#0C0D0F] text-[11px] font-semibold uppercase tracking-wider cursor-pointer"
+                    title="Automatically verify, refine mains + sub bass balance, and re-verify until converged"
+                  >
+                    {verPct !== null ? `Auto-Tuning (${verPct}%)` : 'Auto-Tune'}
+                  </button>
+                  <button
                     onClick={runVerify}
                     disabled={verPct !== null || refining || jobPct !== null}
                     className="px-3 py-1.5 rounded-md border border-[#4ADE80]/50 bg-[#4ADE80]/10 hover:bg-[#4ADE80]/20 disabled:opacity-40 text-[#4ADE80] text-[11px] font-semibold uppercase tracking-wider cursor-pointer"
                   >
-                    {verPct !== null ? `Verifying (${verPct}%)` : 'Verify Correction'}
+                    {verPct !== null ? `${verPct}%` : 'Verify Only'}
                   </button>
                   {verResult?.can_refine && (
                     <button

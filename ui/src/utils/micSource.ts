@@ -204,3 +204,107 @@ export async function runVerifyWithMic(
   if (!up.ok) throw new Error(up.error || 'Verification scoring failed')
   return up
 }
+
+export interface AutoTuneSummary {
+  passes: number
+  initialScore: number | null
+  finalScore: number | null
+  stoppedReason: string
+  reverted: boolean
+  lastVerify: VerifyOutcome
+  lastBeforeAfter: { f: number[]; before: number[]; after: number[]; target: number[] } | null
+  lastRefine: {
+    pass: number
+    saved: string
+    pushed: boolean
+    maxTrimDb: number
+    changes: Array<{ out: number; name: string; rms_db: number; max_db: number }>
+  } | null
+}
+
+/**
+ * Closed-loop Auto-Tune: Verify -> Refine (mains + sub-to-mains bass balance) -> Re-Verify
+ * up to `maxPasses`, stopping automatically on convergence or reverting on regression.
+ */
+export async function runAutoTuneWithMic(
+  mic: MicSource,
+  opts: {
+    duration: number
+    calFile: string
+    target: string
+    saveName?: string
+    nSpeakers: number
+    maxPasses?: number
+  },
+  onProgress: (pct: number, msg: string) => void,
+  onVerifyUpdate?: (v: VerifyOutcome) => void
+): Promise<AutoTuneSummary> {
+  const maxPasses = Math.max(1, Math.min(3, opts.maxPasses ?? 3))
+  let initialScore: number | null = null
+  let bestScore: number | null = null
+  let lastVerify: VerifyOutcome | null = null
+  let lastBA: AutoTuneSummary['lastBeforeAfter'] = null
+  let lastRefine: AutoTuneSummary['lastRefine'] = null
+  let stoppedReason = ''
+  let reverted = false
+
+  for (let pass = 1; pass <= maxPasses; pass++) {
+    const basePct = Math.round(((pass - 1) / maxPasses) * 100)
+    const spanPct = Math.round(100 / maxPasses)
+    const v = await runVerifyWithMic(
+      mic,
+      { duration: opts.duration, calFile: opts.calFile, target: opts.target, nSpeakers: opts.nSpeakers },
+      (p, m) => onProgress(basePct + Math.round((p / 100) * spanPct * 0.8), `Pass ${pass}/${maxPasses}: ${m}`)
+    )
+    lastVerify = v
+    if (onVerifyUpdate) onVerifyUpdate(v)
+    const score = v.dev_sum ?? v.dev_target ?? null
+    if (initialScore === null) initialScore = score
+    if (score !== null && (bestScore === null || score < bestScore)) bestScore = score
+
+    if (v.reverted || v.verdict === 'regressed') {
+      reverted = true
+      stoppedReason = `Pass ${pass} regressed — kept best pass (${bestScore?.toFixed(2) ?? '--'} dB RMS).`
+      break
+    }
+    if (pass > 1 && v.verdict === 'converged') {
+      stoppedReason = `Converged after ${pass - 1} refinement pass(es) (${score?.toFixed(2) ?? '--'} dB RMS).`
+      break
+    }
+    if (!v.can_refine) {
+      stoppedReason = 'Verified (generate a profile in this session to enable automatic refinement).'
+      break
+    }
+    if (pass === maxPasses) {
+      stoppedReason = `Completed ${maxPasses} passes (${bestScore?.toFixed(2) ?? '--'} dB RMS).`
+      break
+    }
+
+    onProgress(basePct + Math.round(spanPct * 0.88), `Pass ${pass}/${maxPasses}: Refining filters & sub balance...`)
+    const ref = await api.refineFromVerify({
+      save_name: opts.saveName || undefined,
+      target: opts.target,
+    })
+    if (!ref.ok) throw new Error(ref.error || 'Auto-refine failed')
+    if (ref.before_after) lastBA = ref.before_after
+    lastRefine = {
+      pass: ref.refine_passes || pass,
+      saved: ref.saved || '',
+      pushed: Boolean(ref.pushed),
+      maxTrimDb: ref.max_trim_db ?? 0,
+      changes: ref.changes || [],
+    }
+  }
+
+  onProgress(100, stoppedReason || 'Auto-Tune complete')
+  return {
+    passes: lastRefine?.pass || 0,
+    initialScore,
+    finalScore: bestScore,
+    stoppedReason: stoppedReason || 'Auto-Tune complete',
+    reverted,
+    lastVerify: lastVerify!,
+    lastBeforeAfter: lastBA,
+    lastRefine,
+  }
+}
