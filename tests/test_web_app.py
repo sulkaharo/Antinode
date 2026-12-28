@@ -72,6 +72,75 @@ def test_playback_mode_extracts_transport_error_cleanly():
     assert "no capture device" in payload
 
 
+def test_set_surround_steer_reloads_using_transport_running():
+    """Regression: Transport uses .running ('corrected'|'passthrough'), not .mode."""
+    from corrector import hardware as hw
+    from corrector.runtime_types import Transport
+
+    cfg = hw.HardwareConfig(
+        inputs=6,
+        input_format="5.1",
+        strips=[
+            hw.Strip(out=0, name="FL", role="main", sends=[hw.Send(0, 0.0)]),
+            hw.Strip(out=1, name="FR", role="main", sends=[hw.Send(1, 0.0)]),
+            hw.Strip(out=2, name="C", role="main", sends=[hw.Send(2, 0.0)]),
+            hw.Strip(out=3, name="SUB", role="sub", sends=[hw.Send(3, 0.0)]),
+            hw.Strip(out=4, name="SL", role="main", sends=[hw.Send(4, -3.0)]),
+            hw.Strip(out=5, name="SR", role="main", sends=[hw.Send(5, -3.0)]),
+            hw.Strip(out=6, name="RL", role="main", sends=[hw.Send(4, -3.0)]),
+            hw.Strip(out=7, name="RR", role="main", sends=[hw.Send(5, -3.0)]),
+        ],
+    ).normalise()
+
+    calls = []
+
+    class FakeRT:
+        def __init__(self, running, profile=""):
+            self._running = running
+            self._profile = profile
+            self._cfg = cfg
+
+        def get_config(self):
+            return self._cfg
+
+        def put_config(self, new_cfg):
+            self._cfg = new_cfg
+            return ""
+
+        def transport(self):
+            return Transport(running=self._running, profile=self._profile)
+
+        def stop(self):
+            calls.append(("stop",))
+            return Transport(running="")
+
+        def play(self, prof):
+            calls.append(("play", prof))
+            return Transport(running="corrected", profile=prof)
+
+        def passthrough(self):
+            calls.append(("passthrough",))
+            return Transport(running="passthrough")
+
+    b = AppBridge(initial_host="")
+    b.rt = lambda: FakeRT("corrected", "Aito 7.1")
+    r_on = b.set_surround_steer(True)
+    assert r_on["ok"] is True and r_on["surround_steer"] is True
+    assert calls == [("stop",), ("play", "Aito 7.1")]
+    assert cfg.inputs == 8
+    by_name = {s.name: s.sends for s in cfg.strips}
+    assert by_name["RL"][0].input == 6 and by_name["RR"][0].input == 7
+
+    calls.clear()
+    b.rt = lambda: FakeRT("passthrough")
+    r_off = b.set_surround_steer(False)
+    assert r_off["ok"] is True and r_off["surround_steer"] is False
+    assert calls == [("stop",), ("passthrough",)]
+    assert cfg.inputs == 6
+    by_name = {s.name: s.sends for s in cfg.strips}
+    assert by_name["RL"][0].input == 4 and by_name["RR"][0].input == 5
+
+
 def test_design_preview_job_succeeds_and_returns_before_after():
     """Regression: start_design_job must use targets.target_fn() and return Before/After curves."""
     import time

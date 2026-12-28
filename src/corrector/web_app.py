@@ -946,19 +946,44 @@ class AppBridge:
             nm = (st.name or "").upper()
             if nm in send_map:
                 st.sends = send_map[nm]
+        # Snapshot running state before put_config (which may rebind engines on Linux)
+        try:
+            tp = rt.transport()
+            was_running = str(getattr(tp, "running", "") or "")
+            was_profile = str(getattr(tp, "profile", "") or "")
+        except Exception:
+            was_running, was_profile = "", ""
+
         err = rt.put_config(cfg) or ""
         if err:
             return {"ok": False, "error": err}
+
         # Restart running playback so CamillaDSP rebuilds the tee | steer | camilladsp pipe
         try:
-            tp = rt.transport()
-            if tp.running:
-                if tp.mode == "corrected" and tp.profile:
-                    rt.stop()
-                    rt.play(tp.profile)
-                elif tp.mode == "passthrough":
-                    rt.stop()
-                    rt.passthrough()
+            if was_running:
+                used_appliance = False
+                if not self.host:
+                    try:
+                        from . import remote_play as _rp
+                        if _rp.PLAY.running():
+                            used_appliance = True
+                            _rp.PLAY.stop()
+                            reload_err = _rp._resume_playback() or ""
+                            if reload_err:
+                                return {"ok": False, "error": f"Saved steering setting, but reload failed: {reload_err}"}
+                    except ImportError:
+                        pass
+                if not used_appliance:
+                    res = None
+                    if was_running == "corrected" and was_profile:
+                        rt.stop()
+                        res = rt.play(was_profile)
+                    elif was_running == "passthrough":
+                        rt.stop()
+                        res = rt.passthrough()
+                    reload_err = res.error if (res is not None and hasattr(res, "error")) else ""
+                    if reload_err:
+                        return {"ok": False, "error": f"Saved steering setting, but reload failed: {reload_err}"}
         except Exception as e:
             return {"ok": False, "error": f"Saved steering setting, but reload failed: {e}"}
         return {"ok": True, "surround_steer": on, "error": ""}
