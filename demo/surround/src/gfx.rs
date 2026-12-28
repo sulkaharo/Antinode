@@ -2,9 +2,10 @@
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 
-pub const W: u32 = 1920;
-pub const H: u32 = 1080;
-pub const POINTS: u32 = 370_000;
+const PANEL: bool = cfg!(feature = "panel");
+pub const W: u32 = if PANEL { 1280 } else { 1920 };
+pub const H: u32 = if PANEL { 720 } else { 1080 };
+pub const POINTS: u32 = if PANEL { 45_000 } else { 370_000 };
 type V3 = [f32; 3];
 pub type Rgba = [f32; 4];
 
@@ -136,12 +137,20 @@ pub const MED: usize = 1;
 pub const LIGHT: usize = 2;
 impl Fonts {
     pub fn load() -> Fonts {
+        if PANEL {
+            let dir = std::env::var("DEJAVU_DIR").expect("set DEJAVU_DIR to the folder holding DejaVuSans.ttf, the panel's font");
+            let f = |n: &str| fontdue::Font::from_bytes(std::fs::read(format!("{dir}/{n}")).unwrap(), Default::default()).unwrap();
+            return Self::bake(&[&f("DejaVuSans.ttf"), &f("DejaVuSans-Bold.ttf")], &[(REG, 13), (REG, 16), (MED, 16), (MED, 20), (MED, 34)]);
+        }
         let raw = std::fs::read("/System/Library/Fonts/HelveticaNeue.ttc").unwrap();
         let faces: Vec<fontdue::Font> = (0..16).map_while(|i| fontdue::Font::from_bytes(raw.as_slice(), fontdue::FontSettings { collection_index: i, scale: 100.0, ..Default::default() }).ok()).collect();
         let use_ = [&faces[0], &faces[10], &faces[7]]; // Regular, Medium, Light: the file's own order
+        Self::bake(&use_, &[(REG, 18), (REG, 30), (MED, 18), (MED, 22), (MED, 26), (MED, 64), (LIGHT, 150)])
+    }
+    fn bake(use_: &[&fontdue::Font], sizes: &[(usize, u32)]) -> Fonts {
         let mut f = Fonts { g: HashMap::new(), bits: vec![0; (AT * AT) as usize] };
         let (mut x, mut y, mut row) = (1usize, 1usize, 0usize);
-        for (fi, px) in [(REG, 18), (REG, 30), (MED, 18), (MED, 22), (MED, 26), (MED, 64), (LIGHT, 150)] {
+        for &(fi, px) in sizes {
             for ch in (32u8..127).map(|c| c as char).chain(['\u{2013}', '\u{2192}', '\u{2019}', '\u{2212}']) {
                 if use_[fi].lookup_glyph_index(ch) == 0 { continue }
                 let (m, b) = use_[fi].rasterize(ch, px as f32);
@@ -161,6 +170,20 @@ impl Fonts {
     }
 }
 
+/// The film's shader, or the same one cut to what a Pi 5 might afford: fewer, larger points on a
+/// smaller floor, no lens effects.
+fn shader() -> String {
+    let mut s = include_str!("shader.wgsl").to_string();
+    if PANEL {
+        for (a, b) in [("0.0225 * sqrt", "0.0475 * sqrt"), ("1080.0 * 0.5", "360.0"), ("1.0 / 960.0, 1.0 / 540.0", "1.0 / 640.0, 1.0 / 360.0"), ("0.0105 * px", "0.0190 * px"),
+            ("smoothstep(9.0, 13.6, r)", "smoothstep(6.4, 10.0, r)"), ("* 0.0035", "* 0.0"), ("rgb * 0.16", "rgb * 0.24")] {
+            assert!(s.contains(a), "shader changed: {a}");
+            s = s.replace(a, b);
+        }
+    }
+    s
+}
+
 pub struct Gpu {
     dev: wgpu::Device, q: wgpu::Queue, ubuf: wgpu::Buffer, bg: wgpu::BindGroup,
     field: wgpu::RenderPipeline, quad_hdr: wgpu::RenderPipeline, quad_hud: wgpu::RenderPipeline,
@@ -169,13 +192,13 @@ pub struct Gpu {
     out: wgpu::Texture, vb: wgpu::Buffer, read: wgpu::Buffer,
 }
 const VB_MAX: u64 = 96 << 20;
-const MIPS: usize = 7;
+const MIPS: usize = if PANEL { 3 } else { 7 };
 impl Gpu {
     pub fn new(env: &[f32], fonts: &Fonts) -> Gpu {
         let inst = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).expect("no GPU");
         let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_limits: ad.limits(), ..Default::default() }, None)).unwrap();
-        let sh = dev.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
+        let sh = dev.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(shader().into()) });
         let hf = wgpu::TextureFormat::Rgba16Float;
         let of = wgpu::TextureFormat::Rgba8Unorm;
         let mk = |w: u32, h: u32, format, extra| dev.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | extra, view_formats: &[] });

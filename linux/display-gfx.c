@@ -148,6 +148,8 @@ bool gfx_init(int fb_w, int fb_h, int logical_w, int logical_h, int rotate)
     return true;
 }
 
+const float *gfx_mvp(void) { return G.mvp; }
+
 void gfx_shutdown(void) { free(G.buf); G.buf = NULL; }
 
 static void flush(void)

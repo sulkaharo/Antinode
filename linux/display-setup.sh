@@ -81,6 +81,7 @@ gcc -O2 -Wall -Wextra -std=gnu11 \
     "$REPO_DIR/linux/antinode-display.c" \
     "$REPO_DIR/linux/display-gfx.c" \
     "$REPO_DIR/linux/display-feed.c" \
+    "$REPO_DIR/linux/display-room.c" \
     $(pkg-config --libs libdrm gbm egl glesv2 freetype2) -lm -lpthread \
     || die "the display failed to build"
 

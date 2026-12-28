@@ -34,6 +34,7 @@
 #include "display-constants.h"
 #include "display-feed.h"
 #include "display-gfx.h"
+#include "display-room.h"
 
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
@@ -96,11 +97,11 @@ static gfx_rgba alpha(gfx_rgba c, float a) { c.a = a; return c; }
 /* --------------------------------------------------------------------- state */
 
 typedef enum { M_BRIDGE = 0, M_LAB, M_SPOTLIGHT, M_NOWPLAYING, M_COMPACT, M_STAGE, M_HAZE,
-               M_SLEEP, M_COUNT } mode_t_;
+               M_ROOM, M_SLEEP, M_COUNT } mode_t_;
 static const char *MODE_NAME[M_COUNT] = { "bridge", "lab", "spotlight", "nowplaying", "compact",
-                                          "stage", "haze", "sleep" };
+                                          "stage", "haze", "room", "sleep" };
 /* SLEEP is not in the swipe cycle: it is a STATE the ladder enters, not a mode anyone chooses. */
-#define M_CYCLE 7
+#define M_CYCLE 8
 
 typedef enum { W_AWAKE = 0, W_DIM, W_DARK } wake_t;
 
@@ -140,6 +141,7 @@ static struct {
     float dlg_ce, dlg_se;               /* dialogue: centre and surround power, averaged */
     bool dlg_have_c, dlg_have_s;
     float hz_db[FEED_PROG][AND_HAZE_BANDS];   /* HAZE: each band's glow, instant rise, timed fall */
+    unsigned long room_nospec;                /* ROOM frames with a level and no spectrum to shape it */
     /* counters, written on the render loop and read by housekeeping */
     unsigned long frames, late;
     double draw_s, draw_max_ms, last_present;
@@ -582,8 +584,13 @@ static bool egl_init(void)
         if (id == want) { cfg = all[i]; break; }
     }
     if (!cfg) cfg = all[0];
-    EGLint ca[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+    /* ROOM needs ES 3; everything else is ES 2 and an ES 3 context runs it unchanged. */
+    EGLint ca[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
     D.ctx = eglCreateContext(D.egl, cfg, EGL_NO_CONTEXT, ca);
+    if (D.ctx == EGL_NO_CONTEXT) {
+        ca[1] = 2;
+        D.ctx = eglCreateContext(D.egl, cfg, EGL_NO_CONTEXT, ca);
+    }
     if (D.ctx == EGL_NO_CONTEXT) return false;
     D.esurf = eglCreateWindowSurface(D.egl, cfg, (EGLNativeWindowType)D.surf, NULL);
     if (D.esurf == EGL_NO_SURFACE) return false;
@@ -1297,8 +1304,8 @@ static void mode_bridge(const feed_snapshot *s)
  * Python telemetry frame into three numbers for the same reason: a total tells you there is a
  * cost, and only a breakdown tells you whose. Five clock_gettime calls a frame through the vDSO
  * is a rounding error against the 1.6 ms being measured. */
-enum { P_SPEC, P_WF, P_SPG, P_GON, P_CHROME, P_STAGE, P_HAZE, P_N };
-static const char *PNAME[P_N] = { "spec", "wf", "spg", "gon", "chrome", "stage", "haze" };
+enum { P_SPEC, P_WF, P_SPG, P_GON, P_CHROME, P_STAGE, P_HAZE, P_ROOM, P_N };
+static const char *PNAME[P_N] = { "spec", "wf", "spg", "gon", "chrome", "stage", "haze", "room" };
 static double PCOST[P_N];
 static unsigned long PVERT[P_N];
 
@@ -1981,6 +1988,160 @@ static void mode_haze(const feed_snapshot *s)
     gfx_text(F13, 24, 714, "HAZE", C_ACCENT);
 }
 
+/* ================================================================ ROOM: the room in 3D
+ *
+ * STAGE and HAZE in one picture. Every speaker stands in the room as a column of 24 bands, bass at
+ * the floor, and sends its bass, mid and treble across a floor of dots as ripples; STAGE's level
+ * polygon, dot and trail lie on that floor. The drawing is in display-room.c; this fills in what
+ * is true.
+ *
+ * **What is measured and what is not.** A tower's LEVEL is that output's own meter. Its SHAPE is
+ * the programme's: the service sends no spectrum per output, so the level is split between the
+ * bands the way the nearest programme channels are (display-room-math.h). With a level and no
+ * spectrum -- a silent tap in analog direct -- the tower is a plain level column. */
+
+_Static_assert(ROOM_SPK == FEED_OUTS && ROOM_PROG == FEED_PROG, "the room and the feed disagree about sizes");
+
+static gfx_rgba room_col(float ang, bool sub)
+{
+    float a = fabsf(ang);
+    return sub ? C_DANGER : a < 1.0f ? RGB(BFEFE6) : a < 60.0f ? C_ACCENT : a < 120.0f ? C_CORR : C_WARNING;
+}
+
+/* A band's height on the ramp: -84 dBFS is dark, -24 the top. Lower than HAZE's -72..-12, because
+ * these are what LEAVES for the speakers, after the fader: speech at a normal level measured -41
+ * dBFS a speaker, and each band holds only its share of that. */
+static float room_frac(float db) { return fmaxf(0.0f, fminf(1.0f, (db + 84.0f) / 60.0f)); }
+
+static void room_at(float deg, float r, float *x, float *z)
+{
+    float q = deg * 3.14159265f / 180.0f;
+    *x = sinf(q) * r;
+    *z = -cosf(q) * r;
+}
+
+/* The scene, kept so the labels are placed from the same positions the towers were. */
+static room_scene RSC;
+static int RSC_SLOT[FEED_OUTS];          /* which of its speakers an output is, or -1: no known place */
+
+static void room_scene_from(const feed_snapshot *s, room_scene *o, int *slot)
+{
+    memset(o, 0, sizeof *o);
+    o->accent = C_ACCENT; o->line = C_ZERO; o->text = C_TEXT;
+    int n = s->n_out < FEED_OUTS ? s->n_out : FEED_OUTS, np = s->n_prog < FEED_PROG ? s->n_prog : FEED_PROG;
+    float w[ROOM_SPK][ROOM_PROG];
+    room_weights(np, s->prog_ang, s->prog_kind, s->prog_on, n, s->out_ang, s->out_sub, s->out_on, w);
+    o->phantom_c = n > 0;
+    int subs = 0, idx[FEED_OUTS], m = 0;
+    bool nospec = false;
+    for (int i = 0; i < n; i++) {
+        slot[i] = -1;
+        if (!s->out_sub[i] && s->out_ang[i] != s->out_ang[i]) continue;   /* no known place */
+        room_spk *k = &o->spk[o->n];
+        slot[i] = o->n++;
+        k->sub = s->out_sub[i];
+        k->on = s->out_on[i];
+        k->col = room_col(s->out_ang[i], k->sub);
+        if (k->sub) {
+            k->x = (subs & 1 ? 1.35f : -1.35f) * (1.0f + (float)(subs / 2)); k->z = -4.75f;
+            subs++;
+        } else {
+            room_at(s->out_ang[i], ROOM_R, &k->x, &k->z);
+            if (fabsf(s->out_ang[i]) < 1.0f) o->phantom_c = false;
+            idx[m++] = i;
+        }
+        float lv = s->have_outs && k->on ? s->out_rms[i] : NAN, db[ROOM_BANDS];
+        k->level = st_frac(lv);
+        bool shaped = room_bands(lv, w[i], S.hz_db, k->sub, db);
+        if (!shaped) nospec = true;
+        int nb = k->sub ? ROOM_SUB_BANDS : ROOM_BANDS;
+        for (int b = 0; b < nb; b++) {
+            float v = shaped ? room_frac(db[b]) : (float)b < k->level * (float)nb ? k->level : 0.0f;
+            k->band[b] = v;
+            k->band_col[b] = wf_color(v);
+            int e = b < 8 ? 0 : b < 17 ? 1 : 2;                 /* to 200 Hz, to 2.7 kHz, above */
+            /* Squared: a steady programme must leave the floor room to move when something hits. */
+            k->env[e] = fmaxf(k->env[e], v * v);
+        }
+    }
+    if (nospec) S.room_nospec++;
+    /* STAGE's polygon: the level along each speaker's axis, in angle order. */
+    for (int a = 1; a < m; a++)
+        for (int b = a; b > 0 && s->out_ang[idx[b]] < s->out_ang[idx[b - 1]]; b--) {
+            int t = idx[b]; idx[b] = idx[b - 1]; idx[b - 1] = t;
+        }
+    if (m >= 3 && s->have_outs)
+        for (int j = 0; j < m; j++, o->n_poly++)
+            room_at(s->out_ang[idx[j]], ROOM_R * fmaxf(0.04f, o->spk[slot[idx[j]]].level), &o->poly[j][0], &o->poly[j][1]);
+    /* ...its dot and trail, which are stored in STAGE's own pixels. */
+    const float px = ROOM_R / ST_R;
+    o->have_dot = s->have_outs;
+    o->dot[0] = S.st_x * ROOM_R * 0.92f;
+    o->dot[1] = -S.st_y * ROOM_R * 0.92f;
+    o->focus = S.st_focus;
+    for (int j = 0; j < S.st_trail_n; j++) {
+        const float *p = S.st_trail[(S.st_trail_head - S.st_trail_n + j + 45) % 45];
+        o->trail[o->n_trail][0] = (p[0] - ST_CX) * px;
+        o->trail[o->n_trail++][1] = (p[1] - ST_CY) * px;
+    }
+    for (int r = 0; r < 16; r++) {
+        int i = S.st_ring[r].i;
+        if (S.st_ring[r].a <= 0.0f || i >= n || slot[i] < 0) continue;
+        const room_spk *k = &o->spk[slot[i]];
+        o->ring[o->n_ring].x = k->x; o->ring[o->n_ring].z = k->z; o->ring[o->n_ring].col = k->col;
+        o->ring[o->n_ring].u = S.st_ring[r].r / 70.0f; o->ring[o->n_ring++].a = S.st_ring[r].a;
+    }
+}
+
+static void mode_room(const feed_snapshot *s)
+{
+    char buf[96];
+    int n = s->n_out < FEED_OUTS ? s->n_out : FEED_OUTS;
+    room_composite();
+    if (!room_ok()) gfx_text_mid(F20, 480, 360, "this GPU cannot draw the 3D view", C_WARNING);
+    else if (n == 0) gfx_text_mid(F20, 532, 130, "no speaker layout from the appliance", C_MUTED);
+
+    float sx, sy;
+    for (int i = 0; i < n && room_ok(); i++) {
+        if (RSC_SLOT[i] < 0) continue;
+        const room_spk *k = &RSC.spk[RSC_SLOT[i]];
+        room_project(k->x, !k->on ? 0.85f : k->sub ? 1.55f : 3.15f, k->z, &sx, &sy);
+        gfx_text_mid(B16, sx, sy + 5, s->out_name[i], k->on ? C_TEXT : C_MUTED);
+    }
+    if (n && RSC.phantom_c && room_ok()) {
+        room_project(0.0f, 0.85f, -ROOM_R, &sx, &sy);
+        gfx_text_mid(F13, sx, sy + 5, "phantom C", C_TEXT);
+    }
+
+    gfx_text(F13, 24, 42, "PROGRAMME", C_MUTED);
+    gfx_text(B34, 24, 84, s->playing_layout[0] ? s->playing_layout : "-", C_TEXT);
+    snprintf(buf, sizeof buf, "of %s", s->full_layout[0] ? s->full_layout : "-");
+    if (s->narrowed) gfx_text(F16, 24 + gfx_text_w(B34, s->playing_layout) + 12, 84, buf, C_WARNING);
+    gfx_text(F16, 24, 112, s->source[0] ? s->source : "nothing", C_MUTED);
+
+    const float x = 962.0f;
+    float rowh = n > 8 ? 304.0f / (float)n : 38.0f;
+    for (int i = 0; i < n; i++) {
+        float y = 212.0f + (float)i * rowh, lv = s->have_outs ? s->out_rms[i] : NAN;
+        bool on = s->out_on[i];
+        gfx_text(B16, x, y + 15, s->out_name[i], on ? C_TEXT : C_MUTED);
+        gfx_rect(x + 52, y, 200, 18, alpha(C_PLOT, 0.9f));
+        if (on && lv == lv) {
+            gfx_rect(x + 52, y, 200.0f * st_frac(lv), 18, st_col(lv));
+            gfx_rect(x + 51 + 200.0f * st_frac(S.st_pk[i]), y - 2, 2, 22, C_TEXT);
+            snprintf(buf, sizeof buf, "%.0f", lv < -99.0f ? -99.0f : lv);
+        }
+        gfx_text(F13, x + 262, y + 14, !on ? "off" : lv == lv ? buf : "--", C_MUTED);
+    }
+    if (s->have_outs && n > 0) {
+        float deg = atan2f(S.st_x, S.st_y) * 180.0f / 3.14159265f;
+        if (hypotf(S.st_x, S.st_y) < 0.08f) snprintf(buf, sizeof buf, "image centre");
+        else snprintf(buf, sizeof buf, "image %s %.0f deg", deg > 0 ? "R" : "L", fabsf(deg));
+        gfx_text(F16, x, 212.0f + (float)n * rowh + 34.0f, buf, C_TEXT);
+    }
+    gfx_text(F13, 24, 706, "ROOM", C_ACCENT);
+}
+
 static void mode_nowplaying(const feed_snapshot *s)
 {
     char buf[256];
@@ -2195,6 +2356,12 @@ static void *housekeeping(void *arg)
                 printf(" total=%lu\n", verts / fr);
                 fflush(stdout);
             }
+            unsigned long rcols = 0, rgaps = 0;
+            room_counters_take(&rcols, &rgaps);
+            if (S.mode == M_ROOM || !room_ok())
+                printf("display: room 3d=%s columns=%.1f/s clock gaps=%lu frames with no spectrum=%lu\n",
+                       room_ok() ? "up" : "UNAVAILABLE", (double)rcols / win, rgaps, S.room_nospec);
+            S.room_nospec = 0;
             printf("display: present intervals <8=%lu 8-14=%lu 14-20=%lu 20-30=%lu 30-40=%lu "
                    ">=40=%lu (%.1f..%.1f ms)\n", S.pi_b[0], S.pi_b[1], S.pi_b[2], S.pi_b[3],
                    S.pi_b[4], S.pi_b[5], S.pi_min_ms, S.pi_max_ms);
@@ -2304,6 +2471,9 @@ int main(int argc, char **argv)
     S.rotate = rotate;
     if (!gfx_init(D.mode.hdisplay, D.mode.vdisplay, LW, LH, rotate)) return 1;
 
+    if (!room_init(D.mode.hdisplay, D.mode.vdisplay))
+        fprintf(stderr, "display: the ROOM view is unavailable; every other view is unaffected\n");
+
     F13 = gfx_font_open(font, 13); F16 = gfx_font_open(font, 16);
     F20 = gfx_font_open(font, 20); F26 = gfx_font_open(font, 26);
     F34 = gfx_font_open(font, 34); F52 = gfx_font_open(font, 52);
@@ -2389,12 +2559,13 @@ int main(int argc, char **argv)
         feed_status_rate(meters && S.wake == W_AWAKE ? 4.0 : 0.5);
         if (S.mode == M_LAB || S.mode == M_SPOTLIGHT || S.mode == M_COMPACT)
             push_history(&s, t0);
-        if (S.mode == M_STAGE) {
+        const bool room = S.mode == M_ROOM && S.wake == W_AWAKE;
+        if (S.mode == M_STAGE || S.mode == M_ROOM) {
             TIMED(P_STAGE, stage_update(&s, dt));
             stage_trail(t0);
         }
-        feed_live_haze(S.mode == M_HAZE && S.wake == W_AWAKE);
-        if (S.mode == M_HAZE) TIMED(P_HAZE, haze_update(&s, dt));
+        feed_live_haze((S.mode == M_HAZE || S.mode == M_ROOM) && S.wake == W_AWAKE);
+        if (S.mode == M_HAZE || S.mode == M_ROOM) TIMED(P_HAZE, haze_update(&s, dt));
 
         /* History above used the REAL snapshot; everything drawn below sees the held one. */
         feed_snapshot d;
@@ -2406,6 +2577,11 @@ int main(int argc, char **argv)
             last_sig = now_sig;
         }
 
+        if (room) {
+            /* Off screen, and before the panel's own frame is started: a tiled GPU would otherwise
+             * have to save and reload that one in the middle. */
+            TIMED(P_ROOM, (room_scene_from(&d, &RSC, RSC_SLOT), room_render(&RSC, t0)));
+        }
         gfx_begin();
         gfx_clear(S.wake == W_DIM ? (gfx_rgba){ 0, 0, 0, 1 } : C_INK);
         switch (S.wake == W_DIM ? M_SLEEP : S.mode) {
@@ -2416,6 +2592,7 @@ int main(int argc, char **argv)
         case M_COMPACT: mode_compact(&d); break;
         case M_STAGE: TIMED(P_STAGE, mode_stage(&d)); break;
         case M_HAZE: TIMED(P_HAZE, mode_haze(&d)); break;
+        case M_ROOM: TIMED(P_ROOM, mode_room(&d)); break;
         default: mode_sleep(&d); break;
         }
         gfx_end();

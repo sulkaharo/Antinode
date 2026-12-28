@@ -1,6 +1,6 @@
 //! surround-film audio PROG.wav SPEAKERS.wav   the soundtrack, and what the speakers get
 //! surround-film stills T...                   single frames (seconds), raw RGBA on stdout
-//! surround-film video                         every frame, raw RGBA on stdout
+//! surround-film video [FROM TO]              every frame (or a range, seconds), raw RGBA on stdout
 mod analysis;
 mod film;
 mod gfx;
@@ -23,7 +23,8 @@ fn main() {
         return;
     }
     let t0 = std::time::Instant::now();
-    for f in 0..analysis::FRAMES {
+    let s = |i: usize, d: usize| a.get(i).map_or(d, |v| (v.parse::<f32>().unwrap() * analysis::FPS as f32) as usize);
+    for f in s(2, 0)..s(3, analysis::FRAMES) {
         o.write_all(&film.frame(f, &gpu)).unwrap();
         if f % 600 == 599 { eprintln!("{} / {}  {:.1} fps", f + 1, analysis::FRAMES, (f + 1) as f32 / t0.elapsed().as_secs_f32()) }
     }

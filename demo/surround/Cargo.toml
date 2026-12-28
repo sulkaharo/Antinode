@@ -3,6 +3,9 @@ name = "surround-film"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+panel = [] # concept render of a lighter version for the appliance's 1280x720 panel
+
 [dependencies]
 wgpu = "24"
 pollster = "0.4"

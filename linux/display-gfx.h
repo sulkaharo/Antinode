@@ -24,6 +24,9 @@ typedef struct gfx_font gfx_font;
 bool gfx_init(int fb_w, int fb_h, int logical_w, int logical_h, int rotate);
 void gfx_shutdown(void);
 
+/* The logical-to-panel matrix, rotation included, for a pass that draws with its own shader. */
+const float *gfx_mvp(void);
+
 void gfx_begin(void);
 void gfx_end(void);                      /* flush the batch */
 void gfx_clear(gfx_rgba c);

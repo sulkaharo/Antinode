@@ -29,3 +29,19 @@ has to derive it. The meters in the picture show what this project's routing sen
     python check_flash.py WORK/picture.mp4
 
 Needs macOS (Metal, Helvetica Neue) and ffmpeg.
+
+`package.sh` writes three files. The 7.1 MKV is lossless. The 5.1 MP4 is E-AC-3, which browsers and
+Chromium-based app previews play silently, without an error. The stereo AAC MP4 is for those.
+
+`package_tv.sh WORK OUT` writes the TV streaming version: AC-3 5.1, with the video capped at 20 Mbit/s.
+
+`--features panel` renders a concept of a lighter version for the appliance's 1280x720 screen (45,000
+points, three glow levels, no depth of field, no comets). It runs on the Mac's GPU, so it shows the look,
+not the Pi's speed. Set `DEJAVU_DIR` to the folder holding DejaVuSans.ttf, the panel's font.
+
+## On the panel
+
+The room view became the display's ROOM mode (`linux/display-room.c`). `pi-bench/` holds the tools
+used on the way: `roombench.c` times the drawing off screen, `ab.sh` alternates it with rest while
+reading the audio counters, `try-panel.sh` runs this checkout's display on the real panel from RAM
+and hands it back, and `fake-feed.py` stands in for the service with every speaker driven.

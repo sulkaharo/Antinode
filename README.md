@@ -29,16 +29,19 @@ the left, the input and output meters and four live analysers on the right.*
 The reference system is a **Raspberry Pi 5** with a **HiFiBerry DAC8x/ADC8x** (eight outputs,
 eight inputs, one crystal), a 7-inch **Raspberry Pi Touch Display 2**, a **7.1 HDMI audio
 extractor** feeding the ADC ("analog direct"), and an optional USB volume knob. It plays a 5.1/7.1
-correction around the clock at **16 ms end-to-end latency**, resumes on boot, and is driven from a
-Mac. See **[docs/hardware.md](docs/hardware.md)** for the full bill of materials, wiring, boot
-config, and setup guide (including the optional TOSLINK/Pico optical input).
+correction around the clock at **16 ms end-to-end latency**, resumes on boot, and is controlled
+from any browser at `http://antinode.local`.
+
+- **[User Guide](docs/user-guide.md)** — step-by-step manual: assembling the Pi, 1-line install, channel patchbay setup, USB mic measurement, profile generation, and using the touch screen.
+- **[Hardware Guide](docs/hardware.md)** — full bill of materials, wiring, boot config, and optional TOSLINK/Pico optical input.
+- **[Algorithm Guide](docs/algorithm.md)** — DSP math, psychoacoustic regularisation, modal damping, and phase alignment.
 
 | | |
 |---|---|
 | **Inputs** | AirPlay, Bluetooth (A2DP), UPnP/DLNA, TOSLINK optical with AC-3 5.1 decoding, and HDMI through an audio extractor into the ADC ("analog direct"). The appliance decides which is playing; `/agent/sources` says which, and why. |
 | **Outputs** | Up to eight corrected channels from one card — bass management, crossovers, per-channel level and delay. A surround source uses every channel the routing has; a stereo source plays on the front pair with the subwoofer derived from it, and the screen says so ("driving 2.1 of 6.1"). |
 | **Latency** | **16 ms** end to end in analog direct; **42 ms** on the optical input. See [lip sync](#lip-sync-and-why-there-are-two-hdmi-paths) for why both exist. |
-| **Control** | The desktop app, a web remote on port 8080, a physical knob, Home Assistant over MQTT, and the touch screen. |
+| **Control** | The built-in Studio Web UI (`http://antinode.local`, works in any browser on phone, tablet, Mac, or PC — including full USB mic measurement, calibration, and routing), optional native Mac/Windows desktop launcher, a physical knob, Home Assistant over MQTT, and the touch screen. |
 | **Platform** | macOS is developed and used daily; the Pi appliance runs continuously. Windows and Linux desktop code paths are covered by tests but **have not been run on real hardware** — expect rough edges, and please report them. |
 
 ---
@@ -46,7 +49,7 @@ config, and setup guide (including the optional TOSLINK/Pico optical input).
 ## The appliance's screen
 
 A C program drawing straight to the display over DRM/KMS and OpenGL ES — no desktop session, no
-browser, no Python in the rendering path — at 60 fps for 4 to 7% of one core, depending on the view. It reads everything
+browser, no Python in the rendering path — at 60 fps for 4 to 8% of one core, depending on the view. It reads everything
 it shows from the appliance and writes nothing back, so looking at it can never change what the
 room is playing. Swipe to change mode; tap a panel to enlarge it.
 
@@ -58,6 +61,8 @@ room is playing. Swipe to change mode; tap a panel to enlarge it.
 | **NOW PLAYING** — the source and why it won, the profile, what is being driven against what the routing has, the volume, and one line when something is wrong. | **SPOTLIGHT** — any one analyser, full screen. |
 | ![STAGE](docs/screens/panel-stage.png) | ![HAZE](docs/screens/panel-haze.png) |
 | **STAGE** — the room from above: every speaker at its position, lit by its own output level, with a level polygon, a dot for where the mix's energy points (weighted per ITU-R BS.1770), and dialogue measured against ambience. Speakers the programme is not driving are drawn as outlines. | **HAZE** — each programme channel's spectrum as a wedge, bass at the centre and treble at the edge, with the room's speakers marked around it. |
+| ![ROOM](docs/screens/panel-room.png) | |
+| **ROOM** — the room in 3D: each speaker a column of bands at its own output level, sending ripples across a floor of dots, with STAGE's polygon and dot laid on it. The levels are measured per speaker; the split between bands is the programme's. | |
 
 Plus **COMPACT** (at the top of this page), which puts NOW PLAYING's facts beside all six
 instruments. With nothing playing it dims after a minute and goes dark after fifteen — the
@@ -99,34 +104,29 @@ behind the sound. That is deliberate: lip sync first, graphs second. The meters 
 
 ---
 
-## The desktop app
+## The Studio Web & Desktop UI
 
-> Screenshots of the desktop app will be added from real window captures after its planned
-> simplification. The images that used to be here were design renders, not the app.
+Served directly from the Pi at **`http://antinode.local`** (works in any browser on phone, tablet,
+Mac, or PC) and also available as a native macOS (`Antinode.app`) or Windows (`Antinode.exe` /
+`Antinode.lnk`) window via `pywebview`. Three cleanly separated views match how often each is used:
 
-**Measure** — pick output and mic, load the calibration file, and run a log sweep at each seat.
-A wizard walks you through multiple mic positions; captures are saved so you can re-design
-without re-measuring. Against the appliance, the sweep plays on the Pi, on the Pi's clock, so
-inter-channel timing stays exact for subwoofer alignment.
+![Antinode Playback](docs/screens/ui-playback.png)
 
-**Correct** — choose an in-room target curve and design a mixed-phase FIR in a fraction of a
-second. Sliders for strength, excess-phase reach, max boost and makeup gain; toggles for modal
-decay control and low-frequency mode control. Inspect magnitude, group delay, waterfall (CSD) or
-energy-time before committing.
+* **Playback** (daily use) — 1-click numbered filter slots, `Corrected` / `Bypass` / `Standby`
+  transport, Master Output fader synced with the Pi's physical knob, and a collapsible real-time
+  analyzer.
 
-**Playback** — audition live. Flip between bypass and corrected, set the volume, switch profiles,
-and enable dynamic loudness. Driving the appliance, the live panels are fed from the appliance's
-own tap over the network (`/agent/live`), and the volume follows the physical knob rather than
-fighting it.
+![Antinode System Setup — Visual Patchbay](docs/screens/ui-setup.png)
 
-**Diagnose** — an automated read-out of what's wrong and why it's audible: modal ringing, early
-reflections with the reflecting surface's distance, nulls, seat-to-seat variance, channel
-imbalance, polarity and crossover issues, measurement quality — each with its graph and a
-plain-language fix, and an audio-derived room map.
+* **System Setup** (configure once) — visual 3-column node patchbay (`Inputs -> Logical Channels ->
+  DAC Outputs`) plus 1-click Matrix Grid view, layout presets (`2.0`–`7.1` with `Phantom Center`
+  and `Bass -> Sub`), per-channel trim/delay/test tone, and an explicit `Save & Apply` safety bar.
 
-There are also **Routing** (crossovers and PEQ without a microphone — below), **Profiles**
-(design and send profiles to the appliance) and **Remote** (find the appliance and choose which
-machine plays and which records).
+![Antinode Calibrate — Measurements & Room Diagnosis](docs/screens/ui-calibrate.png)
+
+* **Calibrate** (measure & design) — plug a calibrated USB mic (e.g. UMIK-1) straight into the Pi,
+  upload your `.txt` calibration file from the browser, sweep 1/3/5 seats, inspect clickable Room
+  Diagnosis findings (*What this means* + *What you can do*), and generate or manage profiles.
 
 ---
 
@@ -180,49 +180,52 @@ alignment, and freedom-to-operate notes — see **[docs/algorithm.md](docs/algor
 - For desktop playback, a way for the correction to *hear* your music — see [loopback audio](#loopback-audio-the-one-manual-step). The appliance needs none of this; its inputs are built in.
 - Everything else — Python, the [CamillaDSP](https://github.com/HEnquist/camilladsp) audio engine (GPLv3, not bundled) — is fetched by the installer.
 
-## Install the desktop app
+## Install on Raspberry Pi (1-Line Appliance Install — Recommended)
 
-Clone the repo, then run the bootstrap for your platform. You do **not** need Python installed first — the bootstrap gets [uv](https://docs.astral.sh/uv/), a single static binary, which then fetches a suitable Python itself.
+Flash **Raspberry Pi OS Lite (64-bit)** using Raspberry Pi Imager (configure Wi-Fi/SSH and hostname `antinode` in Imager), SSH into the Pi, and run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sulkaharo/Antinode/main/linux/install-pi.sh | bash
+```
+
+This clones the repo, builds the Studio Web UI (`ui/dist`), installs Python via `uv`, fetches CamillaDSP, compiles `antinode-tee`, configures the audio loopback bus, and enables `antinode-remote.service` on port 80 & 8080.
+
+Once finished, open **`http://antinode.local`** (or `http://<pi-ip>:8080`) in any browser:
+1. **System Setup** — map your inputs and physical DAC outputs in the visual node patchbay (e.g. `7.1` + `Phantom Center` + `Bass → Sub`).
+2. **Calibrate → Measurements** — plug a calibrated USB mic (e.g. UMIK-1) straight into the Pi, upload your `.txt` calibration file, and sweep 1, 3, or 5 seat positions.
+3. **Calibrate → Generate** — pick a target curve, inspect Before/After & Room Diagnosis findings, and save the profile.
+4. **Playback** — switch filter slots, adjust volume, or toggle Bypass/Corrected from any device on your network.
+
+---
+
+## Install on Desktop (Optional: macOS / Windows / Linux)
+
+If you want to run Antinode directly on a Mac, Windows PC, or Linux desktop (or control a Pi from a native desktop window):
 
 ### macOS
 
 ```bash
-git clone <your-fork-url> antinode && cd antinode
-open "mac/Bootstrap Antinode.command"
+git clone https://github.com/sulkaharo/Antinode.git antinode && cd antinode
+python3 install.py
+./macos/build_app.sh
 ```
 
-Or double-click **`mac/Bootstrap Antinode.command`** in Finder.
-
-Creates **`Antinode.app`** — a real bundle with the Antinode icon. Double-click it, or drag it to Applications or the Dock. (It launches this checkout's own interpreter, so `git pull` keeps updating the app; there is no rebuild step.)
+Creates **`Antinode.app`** — a native macOS window (`pywebview` / WKWebView) with the Antinode icon. Double-click it, or drag it to `/Applications` or the Dock.
 
 ### Windows
 
-Two options. **The download** needs no Python, no git and no bootstrap:
+**Source install & native shortcut:**
 
-1. Grab `Antinode-windows.zip` from the [latest release](https://github.com/sulkaharo/Antinode/releases/latest) (or from the
-   Actions tab, under the `windows-exe` run, if you are building your own fork).
-2. Unzip it somewhere and run **`Antinode.exe`**. Keep the whole folder — the exe needs the
-   DLLs beside it.
-
-The audio engine is *not* inside the exe. CamillaDSP is GPLv3 and Antinode is Apache-2.0, so
-bundling them together would relicense the whole binary; instead the app downloads the engine
-into `%USERPROFILE%\.corrector\bin` the first time you press Play. That needs a working
-internet connection once. If the app does not start, the reason is in
-`%USERPROFILE%\.corrector\antinode.log`.
-
-**The source install** is the one to pick if you want to edit anything:
-
-```
-git clone <your-fork-url> antinode
+```cmd
+git clone https://github.com/sulkaharo/Antinode.git antinode
+cd antinode
+windows\bootstrap.cmd
+.venv\Scripts\python.exe -m corrector.desktop --web .
 ```
 
-Then **double-click `windows\bootstrap.cmd`**. It installs uv via `winget`, fetches Python, and installs everything.
+Creates **`Antinode.lnk`** with the Antinode icon targeting `pythonw.exe` (no console window).
 
-Creates **`Antinode.lnk`** with the Antinode icon — double-click it to launch. It targets `pythonw.exe`, so no console window appears. Pin it to the taskbar or Start if you like.
-
-To build the exe yourself, on Windows, run **`windows\build_exe.cmd`**. PyInstaller freezes the
-interpreter of the machine it runs on, so this cannot be done from a Mac or a Linux box — which
-is why the release build happens in GitHub Actions (`.github/workflows/windows-exe.yml`).
+**Standalone `.exe` (optional):** build on Windows with **`windows\build_web_exe.cmd`** (outputs `dist\Antinode\Antinode.exe`, bundling the Studio UI and Edge WebView2; CamillaDSP is downloaded into `%USERPROFILE%\.corrector\bin` on first run to respect GPLv3 vs Apache-2.0). *(Automated Windows GitHub Actions builds are disabled by default to avoid burning paid runner minutes; trigger `windows-exe` manually if needed.)*
 
 ### Linux
 
@@ -280,13 +283,15 @@ Then capture from `antinode.monitor`.
 
 ## Quickstart
 
-Launch by double-clicking your platform's launcher, or:
+- **On a Raspberry Pi appliance**: open **`http://antinode.local`** in any browser.
+- **On desktop**: double-click `Antinode.app` / `Antinode.lnk`, or run:
 
 ```bash
-corrector gui --imgui
+python -m corrector.web_app        # Studio Web/Desktop UI (recommended)
+corrector gui --imgui              # Legacy Dear ImGui desktop UI
 ```
 
-Then: *Measure* your seats → *Correct* to design a profile → *Playback* to audition → *Diagnose* to see what's left.
+Then: **System Setup** (map speakers once) → **Calibrate** (measure seats, inspect diagnosis, generate profile) → **Playback** (audition & switch slots).
 
 **Tell it about your woofer.** In *Correct*, the optional **Loudspeaker** panel takes your bass driver — pick from the built-in list or enter cone area and Xmax. Left blank, boost is limited by auditory resolution, which is the only safe assumption when the driver is unknown. Given the driver, the limit becomes real cone excursion instead: typically *more* boost through the upper bass where the cone has travel to spare, and *less* below a dipole's knee where it doesn't.
 
@@ -350,16 +355,17 @@ Three things it is for:
 
 ## Setting up the appliance
 
-The Pi runs the correction and holds the mic and the speakers; the desktop drives it, keeps the
-profiles, and does the design work. Measurement runs *on the Pi* — play and capture stay in one
-process on one clock, which is what keeps inter-channel delays exact.
+The Pi is a self-contained acoustic appliance: it hosts the Studio Web UI (`http://antinode.local`),
+runs the correction, and holds the mic and speakers — measurement play and capture stay in one
+process on one clock, keeping inter-channel delays exact with no desktop app required.
 
-On a fresh Raspberry Pi OS:
+On a fresh Raspberry Pi OS (64-bit Lite), run the 1-line installer:
 
 ```bash
-git clone <your-fork-url> corrector && cd corrector
-./linux/pi-setup.sh
+curl -fsSL https://raw.githubusercontent.com/sulkaharo/Antinode/main/linux/install-pi.sh | bash
 ```
+
+*(Or from an existing checkout: `sudo ./linux/pi-setup.sh`.)*
 
 It installs the audio libraries, gets Python via uv, fetches CamillaDSP for the Pi's CPU,
 reserves two CPU cores for the audio path, keeps the journal in RAM (the root filesystem is an SD

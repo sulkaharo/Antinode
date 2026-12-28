@@ -111,6 +111,7 @@ impl Film {
     pub fn fonts(&self) -> &Fonts { &self.fonts }
 
     pub fn frame(&mut self, f: usize, gpu: &Gpu) -> Vec<u8> {
+        if cfg!(feature = "panel") { return self.panel(f, gpu) }
         let t = f as f32 / FPS as f32;
         let cam = camera(t);
         self.back.clear();
@@ -148,6 +149,61 @@ impl Film {
         let top = haze.max(win(t, T_THREE, T_MATRIX, 2.5));
         g.a = [t, mix(0.10, 1.0, intro) * outro.max(0.02) * (1.0 - 0.72 * haze), 1.0 - 0.5 * top, focus];
         g.b = [mix(9.0, 1.5, top), ENV_HZ as f32, ENV_N as f32, 1.0];
+        for c in 0..8 {
+            let p = spk_xz(c);
+            let v = hot(spk_col(c), 0.62);
+            g.spk[c] = [p[0], p[1], if c == LFE { 1.15 } else { 1.0 }, 0.0];
+            g.col[c] = [v[0], v[1], v[2], 0.0];
+        }
+        gpu.frame(&g, &self.back, &self.front, &self.hud)
+    }
+
+    /// Concept for the appliance's own screen. Only what live channel levels can drive: the floor, the
+    /// towers and STAGE's shape and dot. No comets: a real programme does not say where its sounds are.
+    fn panel(&mut self, f: usize, gpu: &Gpu) -> Vec<u8> {
+        let t = f as f32 / FPS as f32;
+        self.back.clear();
+        self.front.clear();
+        self.hud.clear();
+        // a slow sway, for depth
+        let (az, el, d) = ((t * 0.21).sin() * 0.13, 0.56 + (t * 0.16).sin() * 0.04, 14.6);
+        let at = [0.0, 0.35, 0.35];
+        let eye = [az.sin() * el.cos() * d, at[1] + el.sin() * d, at[2] + az.cos() * el.cos() * d];
+        let mut cam = Cam::look(eye, at, [0.0, 1.0, 0.0], 42.0);
+        for c in &mut cam.vp { c[0] -= 0.17 * c[3] } // the meters sit on the right
+        for c in 0..8 { self.tower(&cam, f, c, 1.0, 1.0) }
+        self.stage(&cam, f, 0.9);
+        self.front.glow3(&cam, [0.0, 0.05, 0.0], 0.30, al(hot(TEXT, 0.5), 1.0));
+
+        let (ft, h) = (&self.fonts, &mut self.hud);
+        for c in 0..8 {
+            let p = spk_xz(c);
+            if let Some(s) = cam.px([p[0], if c == LFE { 1.55 } else { 3.15 }, p[1]]) {
+                let w = ft.width(MED, 16, 0.0, NAME[c]);
+                h.text(ft, MED, 16, s[0] - w * 0.5, s[1] + 5.0, 0.0, NAME[c], TEXT);
+            }
+        }
+        h.text(ft, REG, 13, 24.0, 42.0, 0.0, "PROGRAMME", SOFT);
+        h.text(ft, MED, 34, 24.0, 84.0, 0.0, "7.1", TEXT);
+        h.text(ft, REG, 16, 24.0, 112.0, 0.0, "HDMI", SOFT);
+        let x = 962.0;
+        for (i, &c) in [FL, FR, C, LFE, SL, SRR, RL, RR].iter().enumerate() {
+            let y = 212.0 + i as f32 * 38.0;
+            let lv = self.an.rms[f][c];
+            h.text(ft, MED, 16, x, y + 15.0, 0.0, NAME[c], TEXT);
+            h.rect(x + 52.0, y, 200.0, 18.0, al(PLOT, 0.9));
+            if lv > -60.0 { h.rect(x + 52.0, y, 200.0 * st_frac(lv), 18.0, st_col(lv)) }
+            h.rect(x + 51.0 + 200.0 * st_frac(self.an.stage[f].pk[c]), y - 2.0, 2.0, 22.0, TEXT);
+            h.text(ft, REG, 13, x + 262.0, y + 14.0, 0.0, &if lv < -60.0 { "--".into() } else { format!("{lv:.0}") }, SOFT);
+        }
+        let st = &self.an.stage[f];
+        let img = if st.x.hypot(st.y) < 0.08 { "image centre".into() } else { let a = st.x.atan2(st.y).to_degrees(); format!("image {} {:.0} deg", if a > 0.0 { "R" } else { "L" }, a.abs()) };
+        h.text(ft, REG, 16, x, 550.0, 0.0, &img, SOFT);
+        h.text(ft, REG, 13, 24.0, 706.0, 0.0, "ROOM", ACCENT);
+
+        let mut g = Globals { vp: cam.vp, eye: [eye[0], eye[1], eye[2], cam.tan], ..Default::default() };
+        g.a = [t, 1.0, 1.0, d];
+        g.b = [0.0, ENV_HZ as f32, ENV_N as f32, 1.0]; // aperture 0: no depth of field
         for c in 0..8 {
             let p = spk_xz(c);
             let v = hot(spk_col(c), 0.62);
