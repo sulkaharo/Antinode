@@ -127,6 +127,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  browserCaptureStart: (body: { duration: number; cal_file: string }) =>
+    req<{ ok: boolean; fs?: number; duration_s?: number; record_s?: number; n_channels?: number; error?: string }>(
+      '/api/app/measure/browser_start',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+  browserCaptureUpload: (body: { pcm_b64: string; sample_rate: number }) =>
+    req<{ ok: boolean; captured_positions?: number; error?: string }>(
+      '/api/app/measure/browser_upload',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
 
   saveMeasurement: (name: string) =>
     req<{ ok: boolean; name?: string; measurements?: string[]; error?: string }>(

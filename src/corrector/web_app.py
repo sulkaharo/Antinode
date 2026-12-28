@@ -174,6 +174,7 @@ class AppBridge:
             "positions": [], "groups": [], "arrivals": {}, "fs": 48000,
             "cal_path": "", "latency_s": None, "layout": "",
         }
+        self._browser_cap: dict[str, Any] | None = None
 
     def rt(self, host: str | None = None) -> Runtime:
         h = (self.host if host is None else host).strip()
@@ -1157,6 +1158,143 @@ class AppBridge:
         threading.Thread(target=_worker, daemon=True).start()
         return {"job_id": job_id}
 
+    def browser_capture_start(self, body: dict) -> dict:
+        """Prepare the engine and start playing the staggered sweep for a browser-mic recording."""
+        from . import plat as _plat
+        from .runtime import MeasureParams
+        from .sweep import make_sweep, staggered_excitation
+
+        rt = self.rt()
+        cfg = rt.get_config()
+        if cfg is None:
+            return {"ok": False, "error": "No speaker routing configured yet -- configure System Setup first."}
+        cfg.normalise()
+        duration = float(body.get("duration") or 4.0)
+        fs = int(cfg.fs or 48000)
+        measured = sorted([st for st in cfg.strips if st.measure], key=lambda s: s.out)
+        if not measured:
+            return {"ok": False, "error": "No measurable output channels in current routing."}
+        groups = [[st.out] for st in measured]
+        out_dev = (cfg.output_devices() or [cfg.playback_device])[0] if (cfg.output_devices() or cfg.playback_device) else ""
+        through_engines = bool(self.host or _plat.IS_LINUX)
+        cal_name = str(body.get("cal_file") or "").strip()
+        cal_path = str(self._cal_dir() / Path(cal_name).name) if cal_name else ""
+        if cal_path and not os.path.isfile(cal_path):
+            cal_path = ""
+
+        params = MeasureParams(
+            out_device=out_dev,
+            in_device="browser",
+            n_channels=max(len(cfg.strips), cfg.outputs),
+            groups=groups,
+            fs=fs,
+            duration=duration,
+            ir_seconds=1.0,
+            arrivals=True,
+            through_engines=through_engines,
+        )
+        prepared = False
+        if through_engines:
+            perr = rt.measure_prepare(params)
+            if perr:
+                return {"ok": False, "error": f"Could not prepare engine for sweep: {perr}"}
+            prepared = True
+
+        sweep = make_sweep(duration=params.duration, fs=params.fs, f2=params.usable_f2())
+        sched = staggered_excitation(sweep, params.n_channels, params.groups)
+        duration_s = float(len(sched.buffer)) / float(sweep.fs)
+
+        play_err = {"e": ""}
+
+        def _play():
+            time.sleep(0.35)
+            play_err["e"] = rt.play_sweep(params) or ""
+
+        th = threading.Thread(target=_play, daemon=True)
+        th.start()
+        self._browser_cap = {
+            "params": params, "groups": groups, "fs": sweep.fs, "cal_path": cal_path,
+            "prepared": prepared, "thread": th, "play_err": play_err, "cfg": cfg,
+            "sweep": sweep, "sched": sched,
+        }
+        return {
+            "ok": True,
+            "fs": int(sweep.fs),
+            "duration_s": round(duration_s, 2),
+            "record_s": round(duration_s + 2.5, 2),
+            "n_channels": len(groups),
+        }
+
+    def browser_capture_upload(self, body: dict) -> dict:
+        """Receive raw float32 PCM from the browser mic, deconvolve, and append a seat position."""
+        import base64
+        from . import layouts as _lay
+        from .sweep import correct_clock_drift, deconvolve, extract_scheduled
+
+        sess = self._browser_cap
+        self._browser_cap = None
+        if not sess:
+            return {"ok": False, "error": "No active browser capture session."}
+        rt = self.rt()
+        try:
+            sess["thread"].join(timeout=15.0)
+            if sess["play_err"]["e"]:
+                return {"ok": False, "error": f"Sweep playback failed: {sess['play_err']['e']}"}
+            pcm_b64 = str(body.get("pcm_b64") or "")
+            if not pcm_b64:
+                return {"ok": False, "error": "Empty audio upload from browser."}
+            raw = base64.b64decode(pcm_b64)
+            rec = np.frombuffer(raw, dtype="<f4").astype(np.float64)
+            rec_sr = int(body.get("sample_rate") or sess["fs"])
+            fs = int(sess["fs"])
+            if rec_sr != fs and rec_sr > 0:
+                from math import gcd
+                from scipy.signal import resample_poly
+                g = gcd(fs, rec_sr)
+                rec = resample_poly(rec, fs // g, rec_sr // g)
+
+            peak = float(np.max(np.abs(rec))) if len(rec) else 0.0
+            if peak < 1e-3:
+                return {"ok": False, "error": (
+                    f"Browser microphone heard nothing (peak {20 * np.log10(max(peak, 1e-12)):.0f} dBFS). "
+                    "Check your browser mic selection and speaker volume."
+                )}
+
+            sweep = sess["sweep"]
+            sched = sess["sched"]
+            pad_s = 3.0
+            y = np.abs(deconvolve(rec, sweep))
+            nominal0 = sched.starts[0] + sweep.ref_index
+            win = min(len(y), nominal0 + int((pad_s * 2 + 1.0) * fs))
+            found0 = int(np.argmax(y[:win]))
+            shift = found0 - nominal0
+            if shift > 0:
+                rec = rec[shift:]
+            elif shift < 0:
+                rec = np.concatenate([np.zeros(-shift), rec])
+
+            rec, _ppm = correct_clock_drift(rec, sweep, sched)
+            irs, arrivals = extract_scheduled(rec, sweep, sched, ir_seconds=1.0, return_arrivals=True)
+
+            self._capture["positions"].append(irs)
+            self._capture["groups"] = sess["groups"]
+            self._capture["fs"] = fs
+            if arrivals:
+                self._capture["arrivals"] = arrivals
+            self._capture["cal_path"] = sess["cal_path"]
+            cfg = sess["cfg"]
+            sub = next((int(s.out) for s in cfg.strips if s.role == "sub"), None)
+            self._capture["layout"] = _lay.infer(len(cfg.strips), sub is not None, 2 if sub is None else sub)
+            return {"ok": True, "captured_positions": len(self._capture["positions"])}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+        finally:
+            if sess.get("prepared"):
+                try:
+                    rt.measure_release()
+                except Exception:
+                    pass
+
     def measure_save(self, body: dict) -> dict:
         name = str(body.get("name") or "").strip()
         if not name:
@@ -1266,6 +1404,10 @@ def handle_api_post(bridge: AppBridge, path: str, body: dict) -> tuple[int, Any]
         return 200, bridge.start_level_check_job(body)
     if path == "/api/app/measure/capture":
         return 200, bridge.start_capture_job(body)
+    if path == "/api/app/measure/browser_start":
+        return 200, bridge.browser_capture_start(body)
+    if path == "/api/app/measure/browser_upload":
+        return 200, bridge.browser_capture_upload(body)
     if path == "/api/app/measure/save":
         return 200, bridge.measure_save(body)
     if path == "/api/app/measure/clear":

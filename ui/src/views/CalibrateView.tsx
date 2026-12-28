@@ -11,6 +11,13 @@ import {
 import { api } from '../api'
 import { FreqChart, type PlotSeries } from '../components/FreqChart'
 import type { AppState, MeasurementDetail, ProfileSummary } from '../types'
+import {
+  browserMicSupported,
+  float32ToBase64,
+  listBrowserMics,
+  recordBrowserMic,
+  type BrowserMicDevice,
+} from '../utils/browserMic'
 
 interface Props {
   state: AppState
@@ -57,6 +64,10 @@ export function CalibrateView({ state, onRefresh }: Props) {
     Array<{ out: number; name: string; level_db: number | null; snr_db: number | null; trim_db: number | null }>
   >([])
   const [saveMeasName, setSaveMeasName] = useState('')
+  const [micMode, setMicMode] = useState<'engine' | 'browser'>('engine')
+  const [browserMics, setBrowserMics] = useState<BrowserMicDevice[]>([])
+  const [selBrowserMic, setSelBrowserMic] = useState('')
+  const [browserMicErr, setBrowserMicErr] = useState('')
   const [targetCurve, setTargetCurve] = useState<{
     name: string
     description: string
@@ -132,7 +143,70 @@ export function CalibrateView({ state, onRefresh }: Props) {
     }
   }
 
+  const loadBrowserMics = async () => {
+    setBrowserMicErr('')
+    if (!browserMicSupported()) {
+      setBrowserMics([])
+      setBrowserMicErr('Browser mic requires HTTPS (or localhost).')
+      return
+    }
+    try {
+      const list = await listBrowserMics()
+      setBrowserMics(list)
+      if (!selBrowserMic && list.length > 0) setSelBrowserMic(list[0].deviceId)
+      if (list.length === 0) setBrowserMicErr('No browser microphone detected.')
+    } catch (e: any) {
+      setBrowserMicErr(e?.message || 'Microphone permission denied in browser.')
+    }
+  }
+
   const runCapturePosition = async () => {
+    if (micMode === 'browser') {
+      if (!browserMicSupported()) {
+        setCapMsg('Open https://antinode.local to use a browser microphone.')
+        return
+      }
+      setCapPct(0)
+      setCapMsg('Preparing Pi for browser-mic sweep...')
+      try {
+        const nSpeakers = Math.max(1, mSetup?.speakers?.length || 8)
+        // Estimate recording length; refined right after browser_start
+        const estRecordS = nSpeakers * (sweepDur + 1.5) + 4.5
+        let actualRecordS = estRecordS
+        const { pcm, sampleRate } = await recordBrowserMic(
+          selBrowserMic,
+          actualRecordS,
+          async () => {
+            const started = await api.browserCaptureStart({
+              duration: sweepDur,
+              cal_file: selCal,
+            })
+            if (!started.ok) {
+              throw new Error(started.error || 'Could not start sweep on Pi')
+            }
+            if (started.record_s) actualRecordS = started.record_s
+            setCapMsg(`Sweeping ${started.n_channels || nSpeakers} ch (recording in browser)...`)
+          },
+          (frac) => setCapPct(Math.round(frac * 92))
+        )
+        setCapPct(95)
+        setCapMsg('Uploading & deconvolving browser recording...')
+        const up = await api.browserCaptureUpload({
+          pcm_b64: float32ToBase64(pcm),
+          sample_rate: sampleRate,
+        })
+        if (!up.ok) {
+          throw new Error(up.error || 'Upload/deconvolution failed')
+        }
+        setCapPct(null)
+        setCapMsg(`Captured position ${up.captured_positions} (browser mic)`)
+        await loadMeasureSetup()
+      } catch (e: any) {
+        setCapPct(null)
+        setCapMsg(`Capture failed: ${e?.message || e}`)
+      }
+      return
+    }
     if (!selMic) return
     setCapPct(0)
     setCapMsg('Starting sweep...')
@@ -500,12 +574,39 @@ export function CalibrateView({ state, onRefresh }: Props) {
                   Plug your calibrated USB mic (e.g. UMIK-1) directly into the Pi and sweep from the browser.
                 </div>
               </div>
-              <button
-                onClick={loadMeasureSetup}
-                className="px-2.5 py-1 rounded text-[10px] font-mono-tech uppercase border border-[#24272D] bg-[#0F1114] hover:border-[#343841] text-[#8C8F96] hover:text-[#ECEAE4] cursor-pointer"
-              >
-                Refresh Mics
-              </button>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-md bg-[#090A0C] border border-[#1E2025] p-0.5 text-[10px] font-mono-tech uppercase">
+                  <button
+                    onClick={() => setMicMode('engine')}
+                    className={`px-2 py-1 rounded cursor-pointer ${
+                      micMode === 'engine'
+                        ? 'bg-[#1D2026] text-[#E6BC78]'
+                        : 'text-[#7C8089] hover:text-[#ECEAE4]'
+                    }`}
+                  >
+                    Engine Mic
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMicMode('browser')
+                      loadBrowserMics()
+                    }}
+                    className={`px-2 py-1 rounded cursor-pointer ${
+                      micMode === 'browser'
+                        ? 'bg-[#1D2026] text-[#E6BC78]'
+                        : 'text-[#7C8089] hover:text-[#ECEAE4]'
+                    }`}
+                  >
+                    Browser Mic
+                  </button>
+                </div>
+                <button
+                  onClick={() => (micMode === 'browser' ? loadBrowserMics() : loadMeasureSetup())}
+                  className="px-2.5 py-1 rounded text-[10px] font-mono-tech uppercase border border-[#24272D] bg-[#0F1114] hover:border-[#343841] text-[#8C8F96] hover:text-[#ECEAE4] cursor-pointer"
+                >
+                  Refresh Mics
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -514,22 +615,51 @@ export function CalibrateView({ state, onRefresh }: Props) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[10px] uppercase tracking-wider text-[#7C8089] mb-1">
-                      Measurement Microphone
+                      {micMode === 'browser' ? 'Browser Microphone (This Device)' : 'Measurement Microphone'}
                     </label>
-                    <select
-                      value={selMic}
-                      onChange={(e) => setSelMic(e.target.value)}
-                      className="w-full rounded-md border border-[#24272D] bg-[#090A0C] px-2.5 py-1.5 text-xs text-[#ECEAE4]"
-                    >
-                      {(mSetup?.mics || []).map((m) => (
-                        <option key={m.name} value={m.name}>
-                          {m.is_umik ? `★ ${m.name}` : m.name} ({m.in}ch)
-                        </option>
-                      ))}
-                      {(mSetup?.mics || []).length === 0 && (
-                        <option value="">No microphone detected</option>
-                      )}
-                    </select>
+                    {micMode === 'browser' ? (
+                      !browserMicSupported() ? (
+                        <div className="rounded-md border border-[#D4A359]/40 bg-[#D4A359]/10 px-2.5 py-1.5 text-[11px] text-[#E6BC78] flex items-center justify-between gap-2">
+                          <span>Requires HTTPS</span>
+                          <a
+                            href={`https://${window.location.hostname}${window.location.pathname}`}
+                            className="underline font-semibold shrink-0"
+                          >
+                            Open HTTPS →
+                          </a>
+                        </div>
+                      ) : (
+                        <select
+                          value={selBrowserMic}
+                          onChange={(e) => setSelBrowserMic(e.target.value)}
+                          className="w-full rounded-md border border-[#24272D] bg-[#090A0C] px-2.5 py-1.5 text-xs text-[#ECEAE4]"
+                        >
+                          {browserMics.map((m) => (
+                            <option key={m.deviceId} value={m.deviceId}>
+                              {m.isUmik ? `★ ${m.label}` : m.label}
+                            </option>
+                          ))}
+                          {browserMics.length === 0 && (
+                            <option value="">{browserMicErr || 'Click Refresh Mics'}</option>
+                          )}
+                        </select>
+                      )
+                    ) : (
+                      <select
+                        value={selMic}
+                        onChange={(e) => setSelMic(e.target.value)}
+                        className="w-full rounded-md border border-[#24272D] bg-[#090A0C] px-2.5 py-1.5 text-xs text-[#ECEAE4]"
+                      >
+                        {(mSetup?.mics || []).map((m) => (
+                          <option key={m.name} value={m.name}>
+                            {m.is_umik ? `★ ${m.name}` : m.name} ({m.in}ch)
+                          </option>
+                        ))}
+                        {(mSetup?.mics || []).length === 0 && (
+                          <option value="">No microphone detected</option>
+                        )}
+                      </select>
+                    )}
                   </div>
 
                   <div>
@@ -608,7 +738,11 @@ export function CalibrateView({ state, onRefresh }: Props) {
 
                   <button
                     onClick={runCapturePosition}
-                    disabled={!selMic || capPct !== null || lvlPct !== null}
+                    disabled={
+                      (micMode === 'browser' ? !browserMicSupported() : !selMic) ||
+                      capPct !== null ||
+                      lvlPct !== null
+                    }
                     className="px-4 py-1.5 rounded-md bg-[#D4A359] hover:bg-[#E6BC78] disabled:bg-[#1A1C21] disabled:text-[#585C64] text-[#0C0D0F] text-xs font-semibold uppercase tracking-wider cursor-pointer"
                   >
                     {capPct !== null

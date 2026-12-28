@@ -1240,6 +1240,44 @@ def run(port: int = 8080, capture: str = "", playback: str = "",
             alt = None
             print(f"  port 80: not bound ({e.__class__.__name__}) -- use :{port} in the browser",
                   flush=True)
+    # HTTPS mirror so browsers on the LAN get a Secure Context (required for Web Audio
+    # getUserMedia / remote browser microphone calibration). Self-signed cert cached once
+    # under ~/.corrector/tls/. Best-effort: never blocks HTTP startup if openssl fails.
+    if lan:
+        try:
+            import ssl, subprocess
+            tls_dir = os.path.join(store.home(), "tls")
+            cert_p = os.path.join(tls_dir, "cert.pem")
+            key_p = os.path.join(tls_dir, "key.pem")
+            if not (os.path.isfile(cert_p) and os.path.isfile(key_p)):
+                os.makedirs(tls_dir, exist_ok=True)
+                hn = socket.gethostname().split(".")[0] or "antinode"
+                ip = _lan_ip()
+                sans = [f"DNS:{hn}.local", "DNS:antinode.local", "DNS:localhost", "IP:127.0.0.1"]
+                if ip and ip != "127.0.0.1":
+                    sans.append(f"IP:{ip}")
+                subprocess.run([
+                    "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-keyout", key_p, "-out", cert_p, "-days", "3650",
+                    "-subj", f"/CN={hn}.local",
+                    "-addext", "subjectAltName=" + ",".join(sans),
+                ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if os.path.isfile(cert_p) and os.path.isfile(key_p):
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ctx.load_cert_chain(certfile=cert_p, keyfile=key_p)
+                for tls_port in (443, 8443):
+                    try:
+                        hsrv = ThreadingHTTPServer((host, tls_port), Handler)
+                        hsrv.socket = ctx.wrap_socket(hsrv.socket, server_side=True)
+                        threading.Thread(target=hsrv.serve_forever, daemon=True).start()
+                        suf = "" if tls_port == 443 else f":{tls_port}"
+                        print(f"  also on https://{_lan_ip()}{suf}/   (TLS for browser mic)",
+                              flush=True)
+                        break
+                    except OSError:
+                        continue
+        except Exception as e:
+            print(f"  https: not enabled ({e})", flush=True)
     # A card's own mixer sits AFTER everything here, so one left attenuated makes the whole
     # appliance quiet with no visible cause -- and alsa-restore reinstates it at every boot. Put the
     # routing's output cards at full scale on startup and let the AMPLIFIER set the level: correct
