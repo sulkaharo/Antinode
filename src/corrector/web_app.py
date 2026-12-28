@@ -611,19 +611,19 @@ class AppBridge:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
-    def measure_setup(self) -> dict:
+    def _list_mics(self, rt) -> list[dict]:
         import dataclasses
-        rt = self.rt()
-        raw_devs = []
-        try:
-            raw_devs = rt.devices() or []
-        except Exception:
-            raw_devs = []
         _ALSA_VIRTUAL = {
             "default", "sysdefault", "lavrate", "samplerate", "speex",
             "speexrate", "upmix", "vdownmix",
         }
-        mics = []
+        try:
+            raw_devs = rt.devices(rescan=True) or []
+        except TypeError:
+            raw_devs = rt.devices() or []
+        except Exception:
+            raw_devs = []
+        out = []
         for d in raw_devs:
             row = dataclasses.asdict(d) if dataclasses.is_dataclass(d) else dict(d)
             n_in = int(row.get("in", row.get("inputs", 0)) or 0)
@@ -633,13 +633,31 @@ class AppBridge:
             low = nm.lower()
             if low in _ALSA_VIRTUAL or "loopback" in low or row.get("source_label"):
                 continue
-            mics.append({
+            out.append({
                 "name": nm,
                 "in": n_in,
                 "is_umik": "umik" in low,
             })
-        # Sort UMIK mics first
-        mics.sort(key=lambda m: (not m["is_umik"], m["name"].lower()))
+        return out
+
+    def measure_setup(self) -> dict:
+        rt = self.rt()
+        mics = []
+        seen = set()
+        if self.host:
+            # Running on a desktop targeting a remote Pi: include THIS computer's USB mics
+            # first so split measurement (Pi plays sweeps, Mac/PC records UMIK-1) works directly.
+            for m in self._list_mics(self._local):
+                m["local"] = True
+                mics.append(m)
+                seen.add(m["name"])
+        for m in self._list_mics(rt):
+            if m["name"] not in seen:
+                m["local"] = not bool(self.host)
+                mics.append(m)
+                seen.add(m["name"])
+        # Sort UMIK mics first, then local mics before remote inputs
+        mics.sort(key=lambda m: (not m["is_umik"], not m.get("local", False), m["name"].lower()))
 
         cfg = None
         speakers = []
@@ -728,33 +746,71 @@ class AppBridge:
                     arrivals=True,
                     through_engines=through_engines,
                 )
-                job["message"] = f"Sweeping {len(groups)} channel(s)..."
-                m_jid = rt.start_measure(params)
-                while True:
-                    st = rt.job(m_jid)
-                    job["progress"] = round(float(getattr(st, "progress", 0.0) or 0.0), 2)
-                    if getattr(st, "message", ""):
-                        job["message"] = st.message
-                    if st.status == "done":
-                        irs = st.irs or {}
-                        self._capture["positions"].append(irs)
-                        self._capture["groups"] = groups
-                        self._capture["fs"] = fs
-                        if st.arrivals:
-                            self._capture["arrivals"] = st.arrivals
-                        if st.latency_s is not None:
-                            self._capture["latency_s"] = st.latency_s
-                        self._capture["cal_path"] = cal_path
-                        sub = next((int(s.out) for s in cfg.strips if s.role == "sub"), None)
-                        self._capture["layout"] = _lay.infer(len(cfg.strips), sub is not None, 2 if sub is None else sub)
-                        job["progress"] = 1.0
-                        job["status"] = "done"
-                        job["message"] = f"Captured position {len(self._capture['positions'])}"
-                        job["result"] = {"captured_positions": len(self._capture["positions"])}
-                        return
-                    if st.status in ("error", "cancelled"):
-                        raise RuntimeError(st.error or f"Measurement {st.status}")
-                    time.sleep(0.25)
+                local_names = {m["name"] for m in self._list_mics(self._local)} if self.host else set()
+                use_split = bool(self.host and in_dev in local_names)
+
+                if use_split:
+                    from .runtime import measure_split
+                    mon: dict[str, Any] = {"stage": "preparing", "play_frac": 0.0}
+                    done_ev = threading.Event()
+
+                    def _poll_mon():
+                        while not done_ev.is_set():
+                            stg = str(mon.get("stage") or "playing")
+                            frac = float(mon.get("play_frac") or 0.0)
+                            job["progress"] = round(min(0.98, frac), 2)
+                            job["message"] = (
+                                "Preparing Pi for sweep..."
+                                if stg == "preparing"
+                                else f"Sweeping {len(groups)} ch on {self.host} (recording locally)..."
+                            )
+                            done_ev.wait(0.25)
+
+                    poller = threading.Thread(target=_poll_mon, daemon=True)
+                    poller.start()
+                    try:
+                        res = measure_split(rt, params, in_dev, monitor=mon)
+                    finally:
+                        done_ev.set()
+                        poller.join(timeout=1.0)
+                    if res.error:
+                        raise RuntimeError(res.error)
+                    irs = res.irs or {}
+                    arrivals = res.arrivals
+                    latency_s = res.latency_s
+                else:
+                    job["message"] = f"Sweeping {len(groups)} channel(s)..."
+                    m_jid = rt.start_measure(params)
+                    irs, arrivals, latency_s = {}, None, None
+                    while True:
+                        st = rt.job(m_jid)
+                        job["progress"] = round(float(getattr(st, "progress", 0.0) or 0.0), 2)
+                        if getattr(st, "message", ""):
+                            job["message"] = st.message
+                        if st.status == "done":
+                            irs = st.irs or {}
+                            arrivals = st.arrivals
+                            latency_s = st.latency_s
+                            break
+                        if st.status in ("error", "cancelled"):
+                            raise RuntimeError(st.error or f"Measurement {st.status}")
+                        time.sleep(0.25)
+
+                self._capture["positions"].append(irs)
+                self._capture["groups"] = groups
+                self._capture["fs"] = fs
+                if arrivals:
+                    self._capture["arrivals"] = arrivals
+                if latency_s is not None:
+                    self._capture["latency_s"] = latency_s
+                self._capture["cal_path"] = cal_path
+                sub = next((int(s.out) for s in cfg.strips if s.role == "sub"), None)
+                self._capture["layout"] = _lay.infer(len(cfg.strips), sub is not None, 2 if sub is None else sub)
+                job["progress"] = 1.0
+                job["status"] = "done"
+                job["message"] = f"Captured position {len(self._capture['positions'])}"
+                job["result"] = {"captured_positions": len(self._capture["positions"])}
+                return
             except Exception as e:
                 job["status"] = "error"
                 job["error"] = str(e)

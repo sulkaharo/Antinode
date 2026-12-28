@@ -465,22 +465,32 @@ def measure_prepare(_params: dict | None = None) -> dict:
     dependency (see feeder.py), not switching the tee mid-measurement -- which was tried three times
     and silenced every output each time.
     """
-    from . import devices as _dev, feeder, plat
+    from . import devices as _dev, direct as _direct, feeder, plat
     note = feeder.pause() if plat.IS_LINUX else ""
     if note:
         print(f"  {note}", flush=True)
+    # In analog_direct / toslink_direct, the engine captures the ADC or optical cable directly
+    # rather than the bus fan-out where measurement sweeps are injected. Since feeder.pause()
+    # just set held_for_measure(), direct.engine_capture() now returns the bus fan-out; resume
+    # onto it so the sweep reaches every speaker.
+    if plat.IS_LINUX and STATE.capture and STATE.direct_capture and STATE.direct_capture != STATE.capture:
+        err = _resume_playback()
+        if err:
+            return {"ok": False, "error": f"could not move engine to measurement bus: {err}"}
     rate = int(_dev.running(_PROD_SOURCE).rate or _dev.running(_FANOUTS[0]).rate or 0)
     return {"ok": True, "source": _PROD_SOURCE, "hotswap": True, "fs": rate}
 
 
 def measure_release(_params: dict | None = None) -> dict:
     """Put the engines back on their own configs, and the program back on the bus."""
-    from . import feeder, plat
+    from . import direct as _direct, feeder, plat
     PLAY.measure_restore()
     if plat.IS_LINUX:
         note = feeder.resume()
         if note:
             print(f"  {note}", flush=True)
+        if STATE.capture and _direct.engine_capture(STATE.capture) != STATE.direct_capture:
+            _resume_playback()
     return {"ok": True}
 
 

@@ -477,6 +477,12 @@ def pause() -> str:
     return f"paused the program feeder ({cur}) for the measurement"
 
 
+def held_for_measure() -> bool:
+    """True while a measurement holds the bus (`pause()` until `resume()` or deadline)."""
+    import time as _t
+    return _t.monotonic() < _HELD_UNTIL_MEAS
+
+
 def resume() -> str:
     """Put the feeder back after a measurement."""
     global _PAUSED_FROM, _HELD_UNTIL_MEAS

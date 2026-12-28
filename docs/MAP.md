@@ -23,6 +23,7 @@ Two rules that go with it:
 * `gui_feat_routing.py` -- 1289 lines
 * `export.py` -- 1215 lines
 * `parallel.py` -- 1148 lines
+* `web_app.py` -- 1046 lines
 * `hardware.py` -- 1025 lines
 
 ## Every module
@@ -123,7 +124,7 @@ Room diagnosis - turn a set of measured impulse responses into human-language fi
 
 `Finding`, `Diagnosis`, `room_geometry`, `diagnose`
 
-### `direct.py` (666 lines)
+### `direct.py` (667 lines)
 
 TOSLINK direct mode: the engine captures the optical cable, skipping the bus and the fan-out.
 
@@ -171,11 +172,11 @@ Export designed corrections as FIR wavs + a CamillaDSP configuration.
 
 `build_config`, `write_fir`, `save_corrections`, `save_lf_firs`, `enforce_rate_adjust`, `program_gain_db`, `headroom_volumes`, `inter_channel_align`, `build_device_config`, `write_config`, `export_fir_wav`, `export_equalizer_apo`, `enable_resampling`, `config_problems`
 
-### `feeder.py` (559 lines)
+### `feeder.py` (565 lines)
 
 Get the program onto the bus, whatever the program happens to be.
 
-`binary`, `wanted`, `sources`, `tick`, `pick_now`, `why`, `winner_kind`, `running`, `source`, `ensure`, `pause`, `resume`
+`binary`, `wanted`, `sources`, `tick`, `pick_now`, `why`, `winner_kind`, `running`, `source`, `ensure`, `pause`, `held_for_measure`, `resume`
 
 ### `fingerprint.py` (130 lines)
 
@@ -425,7 +426,7 @@ The endpoints an agent reads to find out what the appliance is actually doing.
 
 What every part of the service needs and nothing in it owns: the bus, the runtime, the jobs.
 
-### `remote_measure.py` (656 lines)
+### `remote_measure.py` (666 lines)
 
 Measuring the room through the running engines: sweeps, probes, and putting things back.
 
@@ -575,7 +576,7 @@ Closing the loop: measure the corrected system, and let what it says change the 
 
 `deviation_db`, `Alignment`, `align_crossover`, `Pass`, `Run`, `decide`
 
-### `web_app.py` (990 lines)
+### `web_app.py` (1046 lines)
 
 Clean local web backend (BFF) for the modern Antinode Web/Desktop UI.
 

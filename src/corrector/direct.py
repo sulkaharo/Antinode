@@ -318,8 +318,11 @@ def engine_capture(capture_device: str) -> str:
     """The device the ENGINE should open. Unchanged unless direct mode applies to it.
 
     `capture_device` is what it would open otherwise -- the fan-out -- and is returned untouched
-    whenever the mode is off or anything but the optical input is on the bus.
+    whenever the mode is off, a measurement holds the bus, or anything else owns the bus.
     """
+    from . import feeder
+    if feeder.held_for_measure():
+        return capture_device
     if analog_wanted():
         # The ADC unless a STREAM owns the bus. Not keyed on whether the ADC is playing: it always
         # produces samples, so that has no signal-gated answer, and asking the engine is the loop
@@ -328,13 +331,11 @@ def engine_capture(capture_device: str) -> str:
         #
         # TOSLINK is not a stream to yield to here: it is the TV's copy of what the extractor is
         # already delivering 165 ms sooner. Nothing on the bus means the default input: the ADC.
-        from . import feeder
         if feeder.winner_kind() in ANALOG_YIELDS_TO:
             return capture_device
         return analog_device() or capture_device
     if not applies_to(_live_source_device()):
         return capture_device
-    from . import feeder
     return feeder.TOSLINK_READ
 
 
