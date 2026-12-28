@@ -81,8 +81,8 @@ def _design_channel_worker(args: tuple) -> tuple[int, Any]:
     cal = None
     if cal_path and os.path.isfile(cal_path):
         try:
-            from .measure import load_calibration
-            cal = load_calibration(cal_path)
+            from .calibration import load_umik
+            cal = load_umik(cal_path)
         except Exception:
             cal = None
     if realization in ("parallel", "parallel-phase"):
@@ -141,8 +141,8 @@ def design_profile(
     cal = None
     if cal_path and os.path.isfile(cal_path):
         try:
-            from .measure import load_calibration
-            cal = load_calibration(cal_path)
+            from .calibration import load_umik
+            cal = load_umik(cal_path)
         except Exception:
             cal = None
 
@@ -313,8 +313,8 @@ def score_verification(
     cal = None
     if cal_path and os.path.isfile(cal_path):
         try:
-            from .measure import load_calibration
-            cal = load_calibration(cal_path)
+            from .calibration import load_umik
+            cal = load_umik(cal_path)
         except Exception:
             cal = None
 
@@ -496,8 +496,21 @@ def analyze_sweep_recording(
 
     y = np.abs(deconvolve(rec, sweep))
     nominal0 = sched.starts[0] + sweep.ref_index
-    win = min(len(y), nominal0 + int((pad_s * 2 + 1.0) * fs))
-    found0 = int(np.argmax(y[:win]))
+    # Never let the alignment search window cross into the second group's sweep: if group 1
+    # is slightly louder than group 0, a global argmax across two sweeps locks onto group 1
+    # and shifts every single speaker by +1 slot.
+    max_shift_s = float(pad_s)
+    if len(sched.starts) >= 2:
+        stride_s = float(sched.starts[1] - sched.starts[0]) / float(fs)
+        max_shift_s = min(max_shift_s, max(1.0, stride_s - 0.5))
+    win = min(len(y), nominal0 + int(max_shift_s * fs))
+    seg = y[:win]
+    pk = float(np.max(seg)) if seg.size else 0.0
+    # Pick the FIRST strong arrival peak (>= 35% of window peak) so a slightly louder later
+    # reflection or group can never steal the lock from group 0.
+    from scipy.signal import find_peaks
+    pks, _ = find_peaks(seg, height=pk * 0.35, distance=max(1, int(0.25 * fs)))
+    found0 = int(pks[0]) if len(pks) else int(np.argmax(seg))
     shift = found0 - nominal0
     if shift > 0:
         rec = rec[shift:]

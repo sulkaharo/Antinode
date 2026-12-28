@@ -198,7 +198,15 @@ class PlaybackService:
             return {}
         if raw.get("mode") != "corrected":
             return {}
-        return {int(k): v for k, v in (raw.get("cap") or {}).items() if v}
+        cap = raw.get("cap") or {}
+        if not cap and raw.get("profile"):
+            try:
+                from .store import load_profile
+                _, meta = load_profile(raw["profile"])
+                cap = (meta or {}).get("cap") or {}
+            except Exception:
+                cap = {}
+        return {int(k): v for k, v in cap.items() if v}
 
     def lf_modes(self) -> dict | None:
         """The low-frequency mode-null drives from the playback last engaged, as FILES. None if any.
@@ -331,18 +339,23 @@ class PlaybackService:
         if raw.get("mode") != "corrected":
             return {}, 0.0
         try:
-            pb = Playback.from_dict(raw)
-            if not pb.firs:
-                return {}, 0.0
             from .camilla import _filters_dir
             from .export import save_corrections
+            pb = Playback.from_dict(raw)
+            if pb.firs:
+                class _Fir:                 # what save_corrections needs, and nothing more
+                    def __init__(self, fir, fs):
+                        self.fir, self.fs = fir, fs
 
-            class _Fir:                     # what save_corrections needs, and nothing more
-                def __init__(self, fir, fs):
-                    self.fir, self.fs = fir, fs
-
-            files = save_corrections(_filters_dir(),
-                                     {int(ch): _Fir(v[0], pb.fs) for ch, v in pb.firs.items()})
+                files = save_corrections(_filters_dir(),
+                                         {int(ch): _Fir(v[0], pb.fs) for ch, v in pb.firs.items()})
+                return files, float(pb.makeup_db or 0.0)
+            if raw.get("profile"):
+                from .store import load_profile
+                corrs, _meta = load_profile(raw["profile"])
+                if corrs:
+                    files = save_corrections(_filters_dir(), corrs)
+                    return files, float(pb.makeup_db or 0.0)
+            return {}, 0.0
         except Exception:
             return {}, 0.0
-        return files, float(pb.makeup_db or 0.0)

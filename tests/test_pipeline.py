@@ -68,16 +68,18 @@ def test_analyze_sweep_and_level_recordings():
     fs = 48000
     sweep = make_sweep(duration=1.0, fs=fs, f2=18000.0)
     sched = staggered_excitation(sweep, 3, [[0], [1], [2]])
+    # Synthesize recording where ch 1 is 2x louder than ch 0: must still lock onto ch 0, not ch 1
     buf = sched.buffer
     mono = np.zeros(len(buf) + 400, dtype=np.float64)
-    mono[100:100 + len(buf)] += 0.3 * buf[:, 0]
-    mono[120:120 + len(buf)] += 0.3 * buf[:, 1]
+    mono[100:100 + len(buf)] += 0.2 * buf[:, 0]
+    mono[120:120 + len(buf)] += 0.5 * buf[:, 1]
     mono[100:100 + len(buf)] += 0.3 * buf[:, 2]
 
     irs, arrivals = pipeline.analyze_sweep_recording(mono, sweep, sched, fs, ir_seconds=0.5, return_arrivals=True)
     assert set(irs.keys()) == {0, 1, 2}
     assert arrivals is not None
     assert abs((arrivals[1] - arrivals[0]) - 20) <= 2
+    assert abs(arrivals[2] - arrivals[0]) <= 2
 
     # Level recording: weak pass requests +6 dB retry
     rng = np.random.default_rng(11)
