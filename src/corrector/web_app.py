@@ -1503,7 +1503,7 @@ class AppBridge:
                     poller = threading.Thread(target=_poll, daemon=True)
                     poller.start()
                     try:
-                        res = measure_split(rt, in_dev, params, monitor=mon)
+                        res = measure_split(rt, params, in_dev, monitor=mon)
                     finally:
                         done_ev.set()
                         poller.join(timeout=1.0)
@@ -1511,13 +1511,13 @@ class AppBridge:
                         raise RuntimeError(res.error)
                     irs = res.irs or {}
                 else:
-                    err = rt.measure_start(params)
-                    if err:
-                        raise RuntimeError(err)
+                    job["message"] = f"Verifying {len(groups)} group(s) through active correction..."
+                    m_jid = rt.start_measure(params)
+                    irs = {}
                     while True:
-                        st = rt.measure_status()
+                        st = rt.job(m_jid)
                         job["progress"] = round(min(0.95, float(st.progress or 0.0)), 2)
-                        job["message"] = st.detail or "Verifying through active correction..."
+                        job["message"] = st.message or "Verifying through active correction..."
                         if st.status == "done":
                             irs = st.irs or {}
                             break

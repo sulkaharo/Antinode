@@ -106,6 +106,10 @@ export function CalibrateView({ state, onRefresh }: Props) {
       setLvlSweepDb(s.excitation_dbfs ?? null)
       if (!selMic && s.mics.length > 0) setSelMic(s.mics[0].name)
       if (!selCal && s.cal_files.length > 0) setSelCal(s.cal_files[0])
+      // On HTTPS without a USB UMIK attached to the engine, default to Browser Mic
+      if (browserMicSupported() && !s.mics.some((m) => m.is_umik)) {
+        setMicMode('browser')
+      }
     } catch {
       // ignore
     }
@@ -644,7 +648,30 @@ export function CalibrateView({ state, onRefresh }: Props) {
                     Sweeps each speaker + full acoustic sum through the running profile, then optionally refines the residual.
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-md bg-[#090A0C] border border-[#1E2025] p-0.5 text-[10px] font-mono-tech uppercase">
+                    <button
+                      onClick={() => setMicMode('browser')}
+                      disabled={!browserMicSupported()}
+                      className={`px-2 py-1 rounded cursor-pointer disabled:opacity-40 ${
+                        micMode === 'browser'
+                          ? 'bg-[#1D2026] text-[#E6BC78]'
+                          : 'text-[#7C8089] hover:text-[#ECEAE4]'
+                      }`}
+                    >
+                      Browser Mic
+                    </button>
+                    <button
+                      onClick={() => setMicMode('engine')}
+                      className={`px-2 py-1 rounded cursor-pointer ${
+                        micMode === 'engine'
+                          ? 'bg-[#1D2026] text-[#E6BC78]'
+                          : 'text-[#7C8089] hover:text-[#ECEAE4]'
+                      }`}
+                    >
+                      Engine Mic
+                    </button>
+                  </div>
                   <button
                     onClick={runVerify}
                     disabled={verPct !== null || refining || jobPct !== null}
