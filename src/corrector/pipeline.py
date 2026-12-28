@@ -16,7 +16,8 @@ inside UI adapters (`web_app.py` and `gui_workers.py`):
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import multiprocessing as _mp
 import os
 import time
 from typing import Any, Callable
@@ -55,6 +56,51 @@ def build_before_after(corrs: dict, tgt_fn, role_by_ch: dict | None = None) -> d
         "after": [round(float(x), 2) for x in a_avg],
         "target": [round(float(x), 2) for x in tgt_db],
     }
+
+
+def _init_design_worker() -> None:
+    """Keep BLAS single-threaded per worker and move heavy math off Linux audio cores (2-3)."""
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    os.environ["OMP_NUM_THREADS"] = "1"
+    os.environ["MKL_NUM_THREADS"] = "1"
+    os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
+    if hasattr(os, "sched_setaffinity") and (os.cpu_count() or 0) >= 4:
+        try:
+            os.sched_setaffinity(0, {0, 1})
+        except OSError:
+            pass
+
+
+def _design_channel_worker(args: tuple) -> tuple[int, Any]:
+    """Top-level picklable worker for per-channel Parallel or FIR design."""
+    (
+        ch, irs, fs, target_name, taps, cal_path, max_boost_db,
+        mode_freqs, t60_hint, sos, mask, strength, realization,
+    ) = args
+    tgt_fn = _targets.target_fn(target_name) if target_name in _targets.TARGETS else default_target
+    cal = None
+    if cal_path and os.path.isfile(cal_path):
+        try:
+            from .measure import load_calibration
+            cal = load_calibration(cal_path)
+        except Exception:
+            cal = None
+    if realization in ("parallel", "parallel-phase"):
+        from .parallel import design_channel_parallel
+        return ch, design_channel_parallel(
+            irs, fs, target_fn=tgt_fn, taps=taps, cal=cal,
+            max_boost_db=max_boost_db, protect_f=35.0,
+            mode_freqs=mode_freqs, t60_hint=t60_hint,
+            prefilter_sos=sos,
+            no_boost_mask=mask,
+            strength=strength,
+        )
+    return ch, design_channel(
+        irs, fs, taps=taps, cal=cal, target_fn=tgt_fn,
+        max_boost_db=max_boost_db, strength=strength,
+        prefilter_sos=sos,
+        no_boost_mask=mask,
+    )
 
 
 def design_profile(
@@ -131,46 +177,55 @@ def design_profile(
     except Exception:
         cap_by_ch, mask_by_ch, cap_sos_by_ch = {}, {}, {}
 
-    # 3. Per-channel design concurrently across CPU cores (LAPACK releases the GIL)
+    # 3. Per-channel design across dedicated worker processes (no GIL, no BLAS oversubscription,
+    #    and off the Pi's real-time audio cores 2-3).
     corrs: dict[int, Any] = {}
     n_ch = len(chans)
-    _tick(0.15, "channels", f"Designing {n_ch} channels in parallel...")
+    _tick(0.15, "channels", f"Designing {n_ch} channels...")
 
-    def _design_one(ch: int):
-        irs = ch_to_irs[ch]
-        sos = cap_sos_by_ch.get(ch)
-        mask = mask_by_ch.get(ch)
-        if realization in ("parallel", "parallel-phase"):
-            from .parallel import design_channel_parallel
-            return ch, design_channel_parallel(
-                irs, fs, target_fn=tgt_fn, taps=taps, cal=cal,
-                max_boost_db=max_boost_db, protect_f=35.0,
-                mode_freqs=mode_freqs, t60_hint=t60_hint,
-                prefilter_sos=sos,
-                no_boost_mask=mask,
-                strength=strength,
-            )
-        return ch, design_channel(
-            irs, fs, taps=taps, cal=cal, target_fn=tgt_fn,
-            max_boost_db=max_boost_db, strength=strength,
-            prefilter_sos=sos,
-            no_boost_mask=mask,
+    tasks = [
+        (
+            ch, ch_to_irs[ch], fs, target_name, taps, cal_path, max_boost_db,
+            mode_freqs, t60_hint, cap_sos_by_ch.get(ch), mask_by_ch.get(ch),
+            strength, realization,
         )
+        for ch in chans
+    ]
 
-    workers = min(max(1, os.cpu_count() or 4), max(1, n_ch), 4)
     done_ch = 0
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = [pool.submit(_design_one, ch) for ch in chans]
-        for fut in as_completed(futs):
-            ch, c = fut.result()
+    if n_ch <= 2:
+        for task in tasks:
+            ch, c = _design_channel_worker(task)
             corrs[ch] = c
             done_ch += 1
             lbl = names.get(ch) or f"Ch {ch + 1}"
-            _tick(
-                0.15 + 0.65 * (done_ch / max(1, n_ch)),
-                "channels",
-                f"Designed {lbl} ({done_ch}/{n_ch})...",
-            )
+            _tick(0.15 + 0.65 * (done_ch / max(1, n_ch)), "channels", f"Designed {lbl} ({done_ch}/{n_ch})...")
+    else:
+        # On 4-core Pi with cores 2-3 reserved for real-time audio, 2 workers on cores 0-1
+        # avoids both audio contention and BLAS oversubscription.
+        n_cpus = os.cpu_count() or 2
+        workers = 2 if (hasattr(os, "sched_setaffinity") and n_cpus == 4) else min(n_cpus, n_ch, 4)
+        prev_blas = os.environ.get("OPENBLAS_NUM_THREADS")
+        os.environ["OPENBLAS_NUM_THREADS"] = "1"
+        try:
+            ctx = _mp.get_context("spawn")
+            with ProcessPoolExecutor(max_workers=workers, mp_context=ctx, initializer=_init_design_worker) as pool:
+                futs = [pool.submit(_design_channel_worker, t) for t in tasks]
+                for fut in as_completed(futs):
+                    ch, c = fut.result()
+                    corrs[ch] = c
+                    done_ch += 1
+                    lbl = names.get(ch) or f"Ch {ch + 1}"
+                    _tick(
+                        0.15 + 0.65 * (done_ch / max(1, n_ch)),
+                        "channels",
+                        f"Designed {lbl} ({done_ch}/{n_ch})...",
+                    )
+        finally:
+            if prev_blas is None:
+                os.environ.pop("OPENBLAS_NUM_THREADS", None)
+            else:
+                os.environ["OPENBLAS_NUM_THREADS"] = prev_blas
     corrs = {ch: corrs[ch] for ch in sorted(corrs)}
 
     # 4. Multichannel coherence: symmetric pairs, L-C-R matching, ITD & crossover phase
