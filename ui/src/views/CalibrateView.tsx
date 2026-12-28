@@ -238,10 +238,8 @@ export function CalibrateView({ state, onRefresh }: Props) {
   }
 
   const [selProf, setSelProf] = useState<string>(state.profiles[0]?.name || '')
-  const [profCurves, setProfCurves] = useState<{
-    before_after: { before?: { f: number[]; db: number[] }; after?: { f: number[]; db: number[] }; target?: { f: number[]; db: number[] } } | null
-    fir_curve: { f: number[]; db: number[] } | null
-  } | null>(null)
+  const [libChanFilter, setLibChanFilter] = useState<number | 'all'>('all')
+  const [profCurves, setProfCurves] = useState<Awaited<ReturnType<typeof api.getProfileCurves>> | null>(null)
 
   useEffect(() => {
     if (!measName && state.measurements.length > 0) setMeasName(state.measurements[0])
@@ -262,7 +260,7 @@ export function CalibrateView({ state, onRefresh }: Props) {
     if (subTab === 'library' && selProf) {
       api
         .getProfileCurves(selProf)
-        .then((d) => setProfCurves({ before_after: d.before_after, fir_curve: d.fir_curve }))
+        .then((d) => setProfCurves(d))
         .catch(() => setProfCurves(null))
     }
   }, [subTab, selProf])
@@ -1383,35 +1381,125 @@ export function CalibrateView({ state, onRefresh }: Props) {
                 </div>
 
                 {profCurves?.before_after && (
-                  <FreqChart
-                    height={220}
-                    series={
-                      [
-                        profCurves.before_after.before && {
-                          label: 'Before',
-                          ...profCurves.before_after.before,
-                          color: '#E06C65',
-                          width: 1.5,
-                        },
-                        profCurves.before_after.after && {
-                          label: 'After',
-                          ...profCurves.before_after.after,
-                          color: '#7AA2D4',
-                          width: 2.1,
-                        },
-                        profCurves.before_after.target && {
-                          label: 'Target',
-                          ...profCurves.before_after.target,
-                          color: '#D4A359',
-                          width: 1.2,
-                          dashed: true,
-                        },
-                      ].filter(Boolean) as PlotSeries[]
-                    }
-                  />
+                  <div>
+                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7C8089] mb-2">
+                      <span>Room Response (Before / Predicted / Target)</span>
+                      {profCurves.meta?.refine_passes ? (
+                        <span className="font-mono-tech text-[#4ADE80]">
+                          Refined ({profCurves.meta.refine_passes} pass{profCurves.meta.refine_passes > 1 ? 'es' : ''})
+                        </span>
+                      ) : null}
+                    </div>
+                    <FreqChart
+                      height={250}
+                      series={
+                        [
+                          profCurves.before_after.before && {
+                            label: 'Before',
+                            ...profCurves.before_after.before,
+                            color: '#E06C65',
+                            width: 1.5,
+                          },
+                          profCurves.before_after.after && {
+                            label: 'Predicted',
+                            ...profCurves.before_after.after,
+                            color: '#7AA2D4',
+                            width: 2.0,
+                          },
+                          profCurves.before_after.target && {
+                            label: 'Target',
+                            ...profCurves.before_after.target,
+                            color: '#D4A359',
+                            width: 1.3,
+                            dashed: true,
+                          },
+                          profCurves.verified?.curve?.sum && {
+                            label: 'Verified Full System',
+                            f: profCurves.verified.curve.f,
+                            db: profCurves.verified.curve.sum,
+                            color: '#4ADE80',
+                            width: 2.3,
+                          },
+                        ].filter(Boolean) as PlotSeries[]
+                      }
+                    />
+                  </div>
                 )}
 
-                {profCurves?.fir_curve && (
+                {profCurves?.per_channel_filters && profCurves.per_channel_filters.length > 0 ? (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7C8089]">
+                        Per-Channel Correction Filters (Parallel Bank + CAP Modes)
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          onClick={() => setLibChanFilter('all')}
+                          className={`px-2 py-0.5 rounded font-mono-tech text-[10px] border cursor-pointer ${
+                            libChanFilter === 'all'
+                              ? 'border-[#D4A359] bg-[#D4A359]/15 text-[#E6BC78]'
+                              : 'border-[#24272D] bg-[#0F1114] text-[#8C8F96] hover:text-[#ECEAE4]'
+                          }`}
+                        >
+                          All ({profCurves.per_channel_filters.length})
+                        </button>
+                        {profCurves.per_channel_filters.map((ch, idx) => {
+                          const active = libChanFilter === ch.out
+                          const col = CHAN_COLORS[idx % CHAN_COLORS.length]
+                          return (
+                            <button
+                              key={ch.out}
+                              onClick={() => setLibChanFilter(active ? 'all' : ch.out)}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono-tech text-[10px] border cursor-pointer ${
+                                active
+                                  ? 'border-[#D4A359] bg-[#D4A359]/15 text-[#ECEAE4]'
+                                  : 'border-[#24272D] bg-[#0F1114] text-[#8C8F96] hover:text-[#ECEAE4]'
+                              }`}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: col }} />
+                              {ch.name}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                    <FreqChart
+                      height={230}
+                      ymin={-20}
+                      ymax={10}
+                      series={profCurves.per_channel_filters
+                        .filter((ch) => libChanFilter === 'all' || libChanFilter === ch.out)
+                        .map((ch) => {
+                          const idx = profCurves.per_channel_filters!.findIndex((x) => x.out === ch.out)
+                          return {
+                            label: `${ch.name}${ch.cap_count ? ` (+${ch.cap_count} CAP)` : ''}`,
+                            f: ch.f,
+                            db: ch.db,
+                            color: CHAN_COLORS[idx % CHAN_COLORS.length],
+                            width: libChanFilter === ch.out ? 2.4 : 1.5,
+                          }
+                        })}
+                    />
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {profCurves.per_channel_filters.map((ch, idx) => (
+                        <div
+                          key={ch.out}
+                          className="px-2 py-1 rounded border border-[#24272D] bg-[#0F1114] font-mono-tech text-[10px] text-[#C9C7C0]"
+                        >
+                          <span
+                            className="inline-block w-1.5 h-1.5 rounded-full mr-1.5"
+                            style={{ backgroundColor: CHAN_COLORS[idx % CHAN_COLORS.length] }}
+                          />
+                          <span className="font-semibold text-[#ECEAE4]">{ch.name}</span>{' '}
+                          <span className="text-[#8C8F96]">{ch.delay_ms.toFixed(1)} ms</span>
+                          {ch.cap_count > 0 && (
+                            <span className="text-[#D4A359] ml-1">· {ch.cap_count} CAP</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : profCurves?.fir_curve ? (
                   <div>
                     <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7C8089] mb-2">
                       Filter Response (Channel-Averaged)
@@ -1430,7 +1518,7 @@ export function CalibrateView({ state, onRefresh }: Props) {
                       ]}
                     />
                   </div>
-                )}
+                ) : null}
               </>
             ) : (
               <div className="text-xs text-[#7C8089]">Select a profile to inspect.</div>

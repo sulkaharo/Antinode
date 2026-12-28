@@ -73,6 +73,19 @@ export const api = {
       meta: Record<string, any>
       before_after: { before?: { f: number[]; db: number[] }; after?: { f: number[]; db: number[] }; target?: { f: number[]; db: number[] } } | null
       fir_curve: { f: number[]; db: number[] } | null
+      per_channel_filters?: Array<{
+        out: number
+        name: string
+        f: number[]
+        db: number[]
+        delay_ms: number
+        cap_count: number
+      }>
+      verified?: {
+        dev_sum?: number | null
+        dev_target?: number | null
+        curve?: { f: number[]; achieved?: number[] | null; sum?: number[] | null } | null
+      } | null
     }>(`/api/app/profiles/${encodeURIComponent(name)}/curves`),
 
   pushProfile: (name: string, play = true) =>

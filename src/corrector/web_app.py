@@ -138,6 +138,49 @@ def _fir_curve(name: str) -> dict | None:
         return None
 
 
+def _per_channel_filter_curves(name: str, name_by_ch: dict[int, str] | None = None) -> list[dict]:
+    """Per-channel total correction response (rendered filter + CAP biquads) on a 220-point log grid."""
+    try:
+        corrs, meta = _store.load_profile(name)
+        grid = np.geomspace(20.0, 20000.0, 220)
+        names = name_by_ch or {}
+        delays = (meta or {}).get("delays") or {}
+        caps = (meta or {}).get("cap") or {}
+        out: list[dict] = []
+        for ch in sorted(corrs):
+            c = corrs[ch]
+            nfft = 1 << 16
+            H = 20.0 * np.log10(np.abs(np.fft.rfft(np.asarray(c.fir, float), nfft)) + 1e-12)
+            f = np.fft.rfftfreq(nfft, 1.0 / c.fs)
+            y = np.interp(grid, f, H)
+            ch_caps = caps.get(str(ch)) or caps.get(ch) or []
+            if ch_caps:
+                try:
+                    from scipy.signal import sosfreqz
+                    from .modal import cap_sos
+                    sos = cap_sos(ch_caps)
+                    if sos.size:
+                        _, h_cap = sosfreqz(sos, worN=grid, fs=c.fs)
+                        y = y + 20.0 * np.log10(np.abs(h_cap) + 1e-12)
+                except Exception:
+                    pass
+            y_s = smooth_erb(grid, y, "db")
+            d_ms = delays.get(str(ch))
+            if d_ms is None:
+                d_ms = delays.get(ch)
+            out.append({
+                "out": int(ch),
+                "name": names.get(int(ch)) or f"Ch {int(ch) + 1}",
+                "f": [round(float(x), 1) for x in grid],
+                "db": [round(float(v), 2) for v in y_s],
+                "delay_ms": round(float(d_ms), 2) if d_ms is not None else 0.0,
+                "cap_count": len(ch_caps),
+            })
+        return out
+    except Exception:
+        return []
+
+
 def _downsample_xy(f, y, n: int = 220) -> dict | None:
     try:
         fa = np.asarray(f, float)
@@ -331,11 +374,21 @@ class AppBridge:
                 "after": _downsample_xy(ba["f"], ba.get("after", [])),
                 "target": _downsample_xy(ba["f"], ba.get("target", [])),
             }
+        name_by_ch: dict[int, str] = {}
+        try:
+            cfg = self.rt().get_config()
+            if cfg is not None:
+                cfg.normalise()
+                name_by_ch = {int(s.out): str(s.name).upper() for s in cfg.strips}
+        except Exception:
+            pass
         return {
             "name": name,
             "meta": meta,
             "before_after": ba_out,
             "fir_curve": _fir_curve(name),
+            "per_channel_filters": _per_channel_filter_curves(name, name_by_ch),
+            "verified": meta.get("verified"),
         }
 
     def routing_get(self) -> dict:
@@ -1506,6 +1559,19 @@ class AppBridge:
                 "curve": scored["curve"],
             }
             (vdir / "last_verify.json").write_text(json.dumps(snap, indent=2), encoding="utf-8")
+            # Persist verified Full System curve onto the active profile's meta.json for Library display
+            prof_nm = snap["profile"]
+            if prof_nm:
+                mp = Path(_store.home()) / "profiles" / _store.safe_name(prof_nm) / "meta.json"
+                if mp.is_file():
+                    mdata = json.loads(mp.read_text(encoding="utf-8"))
+                    mdata["verified"] = {
+                        "timestamp": snap["timestamp"],
+                        "dev_sum": dev_sum,
+                        "dev_target": dev_target,
+                        "curve": scored["curve"],
+                    }
+                    mp.write_text(json.dumps(mdata, indent=2), encoding="utf-8")
             print(
                 f"  verify: profile={snap['profile']!r} cal={snap['cal_loaded']} "
                 f"dev_target={dev_target} dev_sum={dev_sum} sub_err={scored.get('sub_band_err_db')} "
