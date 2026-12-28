@@ -175,6 +175,7 @@ class AppBridge:
             "cal_path": "", "latency_s": None, "layout": "",
         }
         self._browser_cap: dict[str, Any] | None = None
+        self._browser_lvl: dict[str, Any] | None = None
 
     def rt(self, host: str | None = None) -> Runtime:
         h = (self.host if host is None else host).strip()
@@ -1158,6 +1159,161 @@ class AppBridge:
         threading.Thread(target=_worker, daemon=True).start()
         return {"job_id": job_id}
 
+    def _pi_prepare(self, params) -> tuple[bool, bool, str]:
+        """Prepare the engine for measurement (on-Pi direct or remote). Returns (prepared, on_pi, err)."""
+        from . import plat as _plat
+        on_pi = (not self.host and _plat.IS_LINUX)
+        if not getattr(params, "through_engines", False):
+            return False, on_pi, ""
+        if on_pi:
+            from . import remote_measure as _rm
+            pr = _rm.measure_prepare(params.as_dict())
+            err = str(pr.get("error") or "") if isinstance(pr, dict) else ""
+            if isinstance(pr, dict) and pr.get("fs"):
+                params.path_fs = int(pr["fs"])
+            return (not err), True, err
+        err = self.rt().measure_prepare(params) or ""
+        return (not err), False, err
+
+    def _pi_release(self, prepared: bool, on_pi: bool) -> None:
+        if not prepared:
+            return
+        try:
+            if on_pi:
+                from . import remote_measure as _rm
+                _rm.measure_release()
+            else:
+                self.rt().measure_release()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _decode_browser_pcm(body: dict, target_fs: int) -> np.ndarray:
+        import base64
+        pcm_b64 = str(body.get("pcm_b64") or "")
+        if not pcm_b64:
+            raise RuntimeError("Empty audio upload from browser.")
+        raw = base64.b64decode(pcm_b64)
+        rec = np.frombuffer(raw, dtype="<f4").astype(np.float64)
+        rec_sr = int(body.get("sample_rate") or target_fs)
+        if rec_sr != target_fs and rec_sr > 0:
+            from math import gcd
+            from scipy.signal import resample_poly
+            g = gcd(target_fs, rec_sr)
+            rec = resample_poly(rec, target_fs // g, rec_sr // g)
+        return rec
+
+    def browser_level_start(self, body: dict) -> dict:
+        """Prepare the engine and start pink-noise bursts for a browser-mic Level Check."""
+        from . import pinknoise as _pn, plat as _plat
+        from .runtime import MeasureParams
+
+        rt = self.rt()
+        cfg = rt.get_config()
+        if cfg is None:
+            return {"ok": False, "error": "No speaker routing configured yet -- configure System Setup first."}
+        cfg.normalise()
+        fs = int(cfg.fs or 48000)
+        outs = sorted(int(st.out) for st in cfg.strips if st.acoustic and not st.mute)
+        if not outs:
+            return {"ok": False, "error": "No active acoustic outputs to check."}
+        seconds = float(body.get("seconds") or 1.2)
+        gap = float(_pn.LEAD_S)
+        dbfs = float(_pn.START_DBFS)
+        through_engines = bool(self.host or _plat.IS_LINUX)
+
+        params = MeasureParams(
+            out_device=cfg.playback_device or "",
+            in_device="browser",
+            n_channels=max(len(cfg.strips), cfg.outputs),
+            groups=[[o] for o in outs],
+            fs=fs,
+            through_engines=through_engines,
+        )
+        prepared, on_pi, perr = self._pi_prepare(params)
+        if perr:
+            return {"ok": False, "error": f"Could not prepare engine for level check: {perr}"}
+
+        spec = {"outputs": outs, "fs": fs, "dbfs": dbfs, "seconds": seconds, "gap": gap}
+        play_res: dict[str, Any] = {}
+
+        def _play():
+            time.sleep(0.35)
+            try:
+                if on_pi:
+                    from . import remote_measure as _rm
+                    play_res["r"] = _rm.play_noise_multi(spec) or {}
+                else:
+                    play_res["r"] = rt.play_noise_multi(spec) or {}
+            except Exception as e:
+                play_res["r"] = {"error": str(e)}
+
+        th = threading.Thread(target=_play, daemon=True)
+        th.start()
+        span = _pn.LEAD_S + len(outs) * (seconds + gap) + _pn.LEAD_S
+        self._browser_lvl = {
+            "cfg": cfg, "outs": outs, "fs": fs, "seconds": seconds, "gap": gap,
+            "prepared": prepared, "on_pi": on_pi, "thread": th, "play_res": play_res,
+        }
+        return {"ok": True, "fs": fs, "record_s": round(span + 2.5, 2), "n_channels": len(outs)}
+
+    def browser_level_upload(self, body: dict) -> dict:
+        """Analyse browser-recorded pink-noise bursts and return per-speaker levels & SNR."""
+        from . import pinknoise as _pn
+        from .runtime import find_burst_train
+
+        sess = self._browser_lvl
+        self._browser_lvl = None
+        if not sess:
+            return {"ok": False, "error": "No active browser level-check session."}
+        try:
+            sess["thread"].join(timeout=20.0)
+            r = sess["play_res"].get("r") or {}
+            if r.get("error"):
+                return {"ok": False, "error": f"Pink-noise playback failed: {r['error']}"}
+            slots = {int(k): v for k, v in (r.get("slots") or {}).items()}
+            bands = {int(k): tuple(v) for k, v in (r.get("bands") or {}).items()}
+            if not slots:
+                return {"ok": False, "error": "Engine did not report level-check burst slots."}
+
+            fs = int(sess["fs"])
+            rec = self._decode_browser_pcm(body, fs)
+            peak = float(np.max(np.abs(rec))) if len(rec) else 0.0
+            if peak < 1e-4:
+                return {"ok": False, "error": (
+                    f"Browser microphone heard nothing (peak {20 * np.log10(max(peak, 1e-12)):.0f} dBFS)."
+                )}
+
+            outs = sess["outs"]
+            cfg = sess["cfg"]
+            roles = {int(st.out): getattr(st, "role", "main") for st in cfg.strips}
+            names = {int(st.out): st.name for st in cfg.strips}
+            burst_n = int(float(r.get("burst_s", sess["seconds"])) * fs)
+            gap_n = int(float(sess["gap"]) * fs)
+            off = find_burst_train(rec, fs, [slots[c][0] for c in outs if c in slots], burst_n)
+
+            channels = []
+            for ch in outs:
+                if ch not in slots:
+                    continue
+                a, b = off + int(slots[ch][0]), off + int(slots[ch][1])
+                band = bands.get(ch, _pn.band_for(roles.get(ch, "main")))
+                f0 = max(0, a - gap_n // 2)
+                lv = float(_pn.band_level_db(rec[a:b], fs, band))
+                fl = float(_pn.band_level_db(rec[f0:a], fs, band))
+                channels.append({
+                    "out": ch,
+                    "name": names.get(ch, f"Ch {ch + 1}"),
+                    "level_db": round(lv, 1),
+                    "snr_db": round(lv - fl, 1),
+                    "trim_db": None,
+                })
+            return {"ok": True, "channels": channels}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+        finally:
+            self._pi_release(bool(sess.get("prepared")), bool(sess.get("on_pi")))
+
     def browser_capture_start(self, body: dict) -> dict:
         """Prepare the engine and start playing the staggered sweep for a browser-mic recording."""
         from . import plat as _plat
@@ -1193,20 +1349,9 @@ class AppBridge:
             arrivals=True,
             through_engines=through_engines,
         )
-        on_pi_direct = (not self.host and _plat.IS_LINUX)
-        prepared = False
-        if through_engines:
-            if on_pi_direct:
-                from . import remote_measure as _rm
-                pr = _rm.measure_prepare(params.as_dict())
-                perr = str(pr.get("error") or "") if isinstance(pr, dict) else ""
-                if isinstance(pr, dict) and pr.get("fs"):
-                    params.path_fs = int(pr["fs"])
-            else:
-                perr = rt.measure_prepare(params)
-            if perr:
-                return {"ok": False, "error": f"Could not prepare engine for sweep: {perr}"}
-            prepared = True
+        prepared, on_pi_direct, perr = self._pi_prepare(params)
+        if perr:
+            return {"ok": False, "error": f"Could not prepare engine for sweep: {perr}"}
 
         sweep = make_sweep(duration=params.duration, fs=params.fs, f2=params.usable_f2())
         sched = staggered_excitation(sweep, params.n_channels, params.groups)
@@ -1241,7 +1386,6 @@ class AppBridge:
 
     def browser_capture_upload(self, body: dict) -> dict:
         """Receive raw float32 PCM from the browser mic, deconvolve, and append a seat position."""
-        import base64
         from . import layouts as _lay
         from .sweep import correct_clock_drift, deconvolve, extract_scheduled
 
@@ -1249,23 +1393,12 @@ class AppBridge:
         self._browser_cap = None
         if not sess:
             return {"ok": False, "error": "No active browser capture session."}
-        rt = self.rt()
         try:
             sess["thread"].join(timeout=15.0)
             if sess["play_err"]["e"]:
                 return {"ok": False, "error": f"Sweep playback failed: {sess['play_err']['e']}"}
-            pcm_b64 = str(body.get("pcm_b64") or "")
-            if not pcm_b64:
-                return {"ok": False, "error": "Empty audio upload from browser."}
-            raw = base64.b64decode(pcm_b64)
-            rec = np.frombuffer(raw, dtype="<f4").astype(np.float64)
-            rec_sr = int(body.get("sample_rate") or sess["fs"])
             fs = int(sess["fs"])
-            if rec_sr != fs and rec_sr > 0:
-                from math import gcd
-                from scipy.signal import resample_poly
-                g = gcd(fs, rec_sr)
-                rec = resample_poly(rec, fs // g, rec_sr // g)
+            rec = self._decode_browser_pcm(body, fs)
 
             peak = float(np.max(np.abs(rec))) if len(rec) else 0.0
             if peak < 1e-3:
@@ -1303,15 +1436,7 @@ class AppBridge:
         except Exception as e:
             return {"ok": False, "error": str(e)}
         finally:
-            if sess.get("prepared"):
-                try:
-                    if sess.get("on_pi_direct"):
-                        from . import remote_measure as _rm
-                        _rm.measure_release()
-                    else:
-                        rt.measure_release()
-                except Exception:
-                    pass
+            self._pi_release(bool(sess.get("prepared")), bool(sess.get("on_pi_direct")))
 
     def measure_save(self, body: dict) -> dict:
         name = str(body.get("name") or "").strip()
@@ -1422,6 +1547,10 @@ def handle_api_post(bridge: AppBridge, path: str, body: dict) -> tuple[int, Any]
         return 200, bridge.start_level_check_job(body)
     if path == "/api/app/measure/capture":
         return 200, bridge.start_capture_job(body)
+    if path == "/api/app/measure/browser_level_start":
+        return 200, bridge.browser_level_start(body)
+    if path == "/api/app/measure/browser_level_upload":
+        return 200, bridge.browser_level_upload(body)
     if path == "/api/app/measure/browser_start":
         return 200, bridge.browser_capture_start(body)
     if path == "/api/app/measure/browser_upload":

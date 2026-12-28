@@ -13,11 +13,15 @@ import { FreqChart, type PlotSeries } from '../components/FreqChart'
 import type { AppState, MeasurementDetail, ProfileSummary } from '../types'
 import {
   browserMicSupported,
-  float32ToBase64,
   listBrowserMics,
-  recordBrowserMic,
   type BrowserMicDevice,
 } from '../utils/browserMic'
+import {
+  runCaptureWithMic,
+  runLevelCheckWithMic,
+  type LevelCheckChannel,
+  type MicSource,
+} from '../utils/micSource'
 
 interface Props {
   state: AppState
@@ -60,9 +64,7 @@ export function CalibrateView({ state, onRefresh }: Props) {
   const [capPct, setCapPct] = useState<number | null>(null)
   const [capMsg, setCapMsg] = useState('')
   const [lvlPct, setLvlPct] = useState<number | null>(null)
-  const [lvlResults, setLvlResults] = useState<
-    Array<{ out: number; name: string; level_db: number | null; snr_db: number | null; trim_db: number | null }>
-  >([])
+  const [lvlResults, setLvlResults] = useState<LevelCheckChannel[]>([])
   const [saveMeasName, setSaveMeasName] = useState('')
   const [micMode, setMicMode] = useState<'engine' | 'browser'>('engine')
   const [browserMics, setBrowserMics] = useState<BrowserMicDevice[]>([])
@@ -113,36 +115,6 @@ export function CalibrateView({ state, onRefresh }: Props) {
     }
   }
 
-  const runLevelCheck = async () => {
-    if (!selMic) return
-    setLvlPct(0)
-    setLvlResults([])
-    setCapMsg('Preparing pink-noise volume test...')
-    try {
-      const { job_id } = await api.startLevelCheck(selMic)
-      const poll = window.setInterval(async () => {
-        try {
-          const j = await api.getJob(job_id)
-          setLvlPct(Math.round((j.progress || 0) * 100))
-          setCapMsg(j.message)
-          if (j.status === 'done' || j.status === 'error') {
-            window.clearInterval(poll)
-            setLvlPct(null)
-            if (j.status === 'done' && j.result?.channels) {
-              setLvlResults(j.result.channels)
-            }
-          }
-        } catch {
-          window.clearInterval(poll)
-          setLvlPct(null)
-        }
-      }, 300)
-    } catch (e: any) {
-      setLvlPct(null)
-      setCapMsg(e.message || 'Level check failed')
-    }
-  }
-
   const loadBrowserMics = async () => {
     setBrowserMicErr('')
     if (!browserMicSupported()) {
@@ -160,80 +132,59 @@ export function CalibrateView({ state, onRefresh }: Props) {
     }
   }
 
-  const runCapturePosition = async () => {
-    if (micMode === 'browser') {
-      if (!browserMicSupported()) {
-        setCapMsg('Open https://antinode.local to use a browser microphone.')
-        return
-      }
-      setCapPct(0)
-      setCapMsg('Preparing Pi for browser-mic sweep...')
-      try {
-        const nSpeakers = Math.max(1, mSetup?.speakers?.length || 8)
-        // Estimate recording length; refined right after browser_start
-        const estRecordS = nSpeakers * (sweepDur + 1.5) + 4.5
-        let actualRecordS = estRecordS
-        const { pcm, sampleRate } = await recordBrowserMic(
-          selBrowserMic,
-          actualRecordS,
-          async () => {
-            const started = await api.browserCaptureStart({
-              duration: sweepDur,
-              cal_file: selCal,
-            })
-            if (!started.ok) {
-              throw new Error(started.error || 'Could not start sweep on Pi')
-            }
-            if (started.record_s) actualRecordS = started.record_s
-            setCapMsg(`Sweeping ${started.n_channels || nSpeakers} ch (recording in browser)...`)
-          },
-          (frac) => setCapPct(Math.round(frac * 92))
-        )
-        setCapPct(95)
-        setCapMsg('Uploading & deconvolving browser recording...')
-        const up = await api.browserCaptureUpload({
-          pcm_b64: float32ToBase64(pcm),
-          sample_rate: sampleRate,
-        })
-        if (!up.ok) {
-          throw new Error(up.error || 'Upload/deconvolution failed')
-        }
-        setCapPct(null)
-        setCapMsg(`Captured position ${up.captured_positions} (browser mic)`)
-        await loadMeasureSetup()
-      } catch (e: any) {
-        setCapPct(null)
-        setCapMsg(`Capture failed: ${e?.message || e}`)
-      }
-      return
-    }
-    if (!selMic) return
-    setCapPct(0)
-    setCapMsg('Starting sweep...')
+  const activeMic: MicSource | null =
+    micMode === 'browser'
+      ? browserMicSupported()
+        ? { kind: 'browser', id: selBrowserMic }
+        : null
+      : selMic
+      ? { kind: 'engine', id: selMic }
+      : null
+
+  const runLevelCheck = async () => {
+    if (!activeMic) return
+    setLvlPct(0)
+    setLvlResults([])
     try {
-      const { job_id } = await api.startCapture({
-        in_device: selMic,
-        duration: sweepDur,
-        cal_file: selCal,
-      })
-      const poll = window.setInterval(async () => {
-        try {
-          const j = await api.getJob(job_id)
-          setCapPct(Math.round((j.progress || 0) * 100))
-          setCapMsg(j.message)
-          if (j.status === 'done' || j.status === 'error') {
-            window.clearInterval(poll)
-            setCapPct(null)
-            await loadMeasureSetup()
-          }
-        } catch {
-          window.clearInterval(poll)
-          setCapPct(null)
+      const channels = await runLevelCheckWithMic(
+        activeMic,
+        mSetup?.speakers?.length || 8,
+        (pct, msg) => {
+          setLvlPct(pct)
+          setCapMsg(msg)
         }
-      }, 300)
+      )
+      setLvlResults(channels)
+      setCapMsg(`Level check complete (${channels.length} speakers)`)
     } catch (e: any) {
+      setCapMsg(`Level check failed: ${e?.message || e}`)
+    } finally {
+      setLvlPct(null)
+    }
+  }
+
+  const runCapturePosition = async () => {
+    if (!activeMic) return
+    setCapPct(0)
+    try {
+      const { capturedPositions } = await runCaptureWithMic(
+        activeMic,
+        {
+          duration: sweepDur,
+          calFile: selCal,
+          nSpeakers: mSetup?.speakers?.length || 8,
+        },
+        (pct, msg) => {
+          setCapPct(pct)
+          setCapMsg(msg)
+        }
+      )
+      setCapMsg(`Captured position ${capturedPositions}`)
+      await loadMeasureSetup()
+    } catch (e: any) {
+      setCapMsg(`Capture failed: ${e?.message || e}`)
+    } finally {
       setCapPct(null)
-      setCapMsg(e.message || 'Capture failed')
     }
   }
 
@@ -727,24 +678,18 @@ export function CalibrateView({ state, onRefresh }: Props) {
                     ))}
                   </div>
 
-                  {micMode === 'engine' && (
-                    <button
-                      onClick={runLevelCheck}
-                      disabled={!selMic || capPct !== null || lvlPct !== null}
-                      className="px-3.5 py-1.5 rounded-md border border-[#D4A359]/60 bg-[#D4A359]/10 hover:bg-[#D4A359]/20 disabled:opacity-40 text-[#E6BC78] text-xs font-semibold uppercase tracking-wider cursor-pointer"
-                      title="Play pink-noise bursts across all speakers to verify mic and speaker levels"
-                    >
-                      {lvlPct !== null ? `Testing (${lvlPct}%)` : 'Level Check'}
-                    </button>
-                  )}
+                  <button
+                    onClick={runLevelCheck}
+                    disabled={!activeMic || capPct !== null || lvlPct !== null}
+                    className="px-3.5 py-1.5 rounded-md border border-[#D4A359]/60 bg-[#D4A359]/10 hover:bg-[#D4A359]/20 disabled:opacity-40 text-[#E6BC78] text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                    title="Play pink-noise bursts across all speakers to verify mic and speaker levels"
+                  >
+                    {lvlPct !== null ? `Testing (${lvlPct}%)` : 'Level Check'}
+                  </button>
 
                   <button
                     onClick={runCapturePosition}
-                    disabled={
-                      (micMode === 'browser' ? !browserMicSupported() : !selMic) ||
-                      capPct !== null ||
-                      lvlPct !== null
-                    }
+                    disabled={!activeMic || capPct !== null || lvlPct !== null}
                     className="px-4 py-1.5 rounded-md bg-[#D4A359] hover:bg-[#E6BC78] disabled:bg-[#1A1C21] disabled:text-[#585C64] text-[#0C0D0F] text-xs font-semibold uppercase tracking-wider cursor-pointer"
                   >
                     {capPct !== null

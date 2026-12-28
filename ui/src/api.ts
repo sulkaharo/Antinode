@@ -127,6 +127,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  browserLevelStart: (body: { seconds?: number }) =>
+    req<{ ok: boolean; fs?: number; record_s?: number; n_channels?: number; error?: string }>(
+      '/api/app/measure/browser_level_start',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+  browserLevelUpload: (body: { pcm_b64: string; sample_rate: number }) =>
+    req<{
+      ok: boolean
+      channels?: Array<{
+        out: number
+        name: string
+        level_db: number | null
+        snr_db: number | null
+        trim_db: number | null
+      }>
+      error?: string
+    }>('/api/app/measure/browser_level_upload', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   browserCaptureStart: (body: { duration: number; cal_file: string }) =>
     req<{ ok: boolean; fs?: number; duration_s?: number; record_s?: number; n_channels?: number; error?: string }>(
       '/api/app/measure/browser_start',
