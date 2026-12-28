@@ -432,6 +432,18 @@ def score_verification(
         stacked = [np.interp(grid, achieved_by_ch[ch][0], achieved_by_ch[ch][1]) for ch in plot_chans]
         ach_avg = smooth_erb(grid, np.mean(stacked, axis=0), "db")
 
+    # Composite Full System curve: Acoustic Sum below 110 Hz (real coherent sub + mains handover)
+    # smoothly crossfaded into Mains Average above 160 Hz (avoids artificial 7-speaker mono
+    # comb-filtering at short wavelengths while preserving the real 30-120 Hz bass response).
+    full_curve = sum_curve
+    if sum_curve is not None and ach_avg is not None:
+        lo_x, hi_x = 110.0, 160.0
+        t = np.clip((np.log(grid) - np.log(lo_x)) / (np.log(hi_x) - np.log(lo_x)), 0.0, 1.0)
+        w_sum = 0.5 * (1.0 + np.cos(np.pi * t))
+        full_curve = w_sum * sum_curve + (1.0 - w_sum) * ach_avg
+        sum_dev = round(float(deviation_db(grid, full_curve, tgt_fn, band=(30.0, 16000.0))), 2)
+        sum_bands = _band_sample(grid, full_curve)
+
     verdict = "verified"
     if dev_target is not None and prev_best_dev is not None:
         delta = prev_best_dev - dev_target
@@ -456,7 +468,7 @@ def score_verification(
         "curve": {
             "f": [round(float(x), 1) for x in grid],
             "achieved": [round(float(x), 2) for x in ach_avg] if ach_avg is not None else None,
-            "sum": [round(float(x), 2) for x in sum_curve] if sum_curve is not None else None,
+            "sum": [round(float(x), 2) for x in full_curve] if full_curve is not None else None,
         },
     }
 
