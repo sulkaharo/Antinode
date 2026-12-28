@@ -27,5 +27,6 @@ import os
 from corrector import desktop
 print(desktop.make_macos_app(os.getcwd(), '$PY', mode='web'))
 ")"
+codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 echo "Done: $APP"
 echo "Double-click Antinode.app or drag it to /Applications."

@@ -54,6 +54,46 @@ def _load_default_host() -> str:
     return ""
 
 
+def _ensure_macos_mic_permission() -> str:
+    """Ensure macOS has granted Microphone access before recording.
+
+    Returns "" when granted (or on non-macOS / when PyObjC is unavailable),
+    or an actionable error string when denied. When status is NotDetermined (0),
+    triggers the native macOS permission prompt and waits for the user's choice.
+    """
+    if sys.platform != "darwin":
+        return ""
+    try:
+        import objc
+        from Foundation import NSBundle
+        bundle = NSBundle.bundleWithPath_("/System/Library/Frameworks/AVFoundation.framework")
+        if bundle is None or not bundle.load():
+            return ""
+        AVCaptureDevice = objc.lookUpClass("AVCaptureDevice")
+        status = int(AVCaptureDevice.authorizationStatusForMediaType_("soun"))
+        if status == 3:  # AVAuthorizationStatusAuthorized
+            return ""
+        if status == 0:  # AVAuthorizationStatusNotDetermined -> prompt user
+            done = threading.Event()
+            granted_box = [False]
+
+            def _handler(granted):
+                granted_box[0] = bool(granted)
+                done.set()
+
+            AVCaptureDevice.requestAccessForMediaType_completionHandler_("soun", _handler)
+            done.wait(timeout=60.0)
+            if granted_box[0]:
+                return ""
+        return (
+            "macOS denied Microphone access for this app. "
+            "Enable it in System Settings -> Privacy & Security -> Microphone, "
+            "then quit and reopen Antinode."
+        )
+    except Exception:
+        return ""
+
+
 def _read_profile_meta(name: str) -> dict:
     try:
         p = Path(_store.home()) / "profiles" / name / "meta.json"
@@ -774,6 +814,11 @@ class AppBridge:
                 )
                 local_names = {m["name"] for m in self._list_mics(self._local)} if self.host else set()
                 use_split = bool(self.host and in_dev in local_names)
+
+                if use_split or not self.host:
+                    perm_err = _ensure_macos_mic_permission()
+                    if perm_err:
+                        raise RuntimeError(perm_err)
 
                 if use_split:
                     from .runtime import measure_split
