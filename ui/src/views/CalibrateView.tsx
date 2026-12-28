@@ -90,6 +90,7 @@ export function CalibrateView({ state, onRefresh }: Props) {
     try {
       const s = await api.getMeasureSetup()
       setMSetup(s)
+      setLvlSweepDb(s.excitation_dbfs ?? null)
       if (!selMic && s.mics.length > 0) setSelMic(s.mics[0].name)
       if (!selCal && s.cal_files.length > 0) setSelCal(s.cal_files[0])
     } catch {
@@ -697,11 +698,18 @@ export function CalibrateView({ state, onRefresh }: Props) {
 
                   <button
                     onClick={runCapturePosition}
-                    disabled={!activeMic || capPct !== null || lvlPct !== null}
-                    className="px-4 py-1.5 rounded-md bg-[#D4A359] hover:bg-[#E6BC78] disabled:bg-[#1A1C21] disabled:text-[#585C64] text-[#0C0D0F] text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                    disabled={!activeMic || capPct !== null || lvlPct !== null || lvlSweepDb === null}
+                    title={
+                      lvlSweepDb === null
+                        ? 'Run Level Check first so the sweep plays at a safe calibrated volume'
+                        : `Sweep at ${lvlSweepDb.toFixed(0)} dBFS`
+                    }
+                    className="px-4 py-1.5 rounded-md bg-[#D4A359] hover:bg-[#E6BC78] disabled:bg-[#1A1C21] disabled:text-[#585C64] text-[#0C0D0F] text-xs font-semibold uppercase tracking-wider cursor-pointer disabled:cursor-not-allowed"
                   >
                     {capPct !== null
                       ? `Sweeping (${capPct}%)`
+                      : lvlSweepDb === null
+                      ? 'Run Level Check First'
                       : `Capture Position ${(mSetup?.captured_positions || 0) + 1}`}
                   </button>
 
@@ -709,6 +717,8 @@ export function CalibrateView({ state, onRefresh }: Props) {
                     <button
                       onClick={async () => {
                         await api.clearCapture()
+                        setLvlResults([])
+                        setLvlSweepDb(null)
                         setCapMsg('Cleared session captures')
                         await loadMeasureSetup()
                       }}

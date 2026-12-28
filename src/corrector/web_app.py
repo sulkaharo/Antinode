@@ -895,6 +895,7 @@ class AppBridge:
             "cal_files": cal_files,
             "captured_positions": len(self._capture["positions"]),
             "capture_groups": [str(g) for g in self._capture["groups"]],
+            "excitation_dbfs": self._capture.get("excitation_dbfs"),
         }
 
     def measure_upload_cal(self, filename: str, content: str) -> dict:
@@ -1091,6 +1092,10 @@ class AppBridge:
                 if cfg is None:
                     raise RuntimeError("No speaker routing configured yet -- configure System Setup first.")
                 cfg.normalise()
+                if self._capture.get("excitation_dbfs") is None:
+                    raise RuntimeError(
+                        "Run Level Check first so the sweep level is calibrated for your room and amp volume."
+                    )
                 in_dev = str(body.get("in_device") or "").strip()
                 if not in_dev:
                     raise RuntimeError("Select a measurement microphone first.")
@@ -1414,6 +1419,11 @@ class AppBridge:
         if cfg is None:
             return {"ok": False, "error": "No speaker routing configured yet -- configure System Setup first."}
         cfg.normalise()
+        if self._capture.get("excitation_dbfs") is None:
+            return {
+                "ok": False,
+                "error": "Run Level Check first so the sweep level is calibrated for your room and amp volume.",
+            }
         duration = float(body.get("duration") or 4.0)
         fs = int(cfg.fs or 48000)
         measured = sorted([st for st in cfg.strips if st.measure], key=lambda s: s.out)

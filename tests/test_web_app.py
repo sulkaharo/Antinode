@@ -219,3 +219,22 @@ def test_browser_capture_upload_deconvolves_and_subtracts_schedule_starts():
     # Relative arrival between ch 1 and ch 0 should be ~20 samples, NOT ~1 second of stagger
     assert abs((arr[1] - arr[0]) - 20) <= 2
     assert abs(arr[2] - arr[0]) <= 2
+
+
+def test_capture_refuses_to_sweep_without_level_check():
+    """Safeguard: neither browser nor engine capture may start an uncalibrated full-volume sweep."""
+    import time
+
+    b = AppBridge(initial_host="")
+    assert b._capture["excitation_dbfs"] is None
+
+    res = b.browser_capture_start({"duration": 4.0, "cal_file": ""})
+    assert res["ok"] is False
+    assert "Level Check" in res["error"]
+
+    jid = b.start_capture_job({"in_device": "UMIK-1", "duration": 4.0, "cal_file": ""})["job_id"]
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and b._jobs[jid]["status"] == "running":
+        time.sleep(0.05)
+    assert b._jobs[jid]["status"] == "error"
+    assert "Level Check" in b._jobs[jid]["error"]

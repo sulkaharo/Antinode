@@ -109,6 +109,7 @@ export const api = {
       cal_files: string[]
       captured_positions: number
       capture_groups: string[]
+      excitation_dbfs: number | null
     }>('/api/app/measure/setup'),
 
   uploadCal: (filename: string, content: string) =>
