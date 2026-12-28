@@ -263,7 +263,7 @@ def design_profile(
             corrs = align_interaural_phase(corrs, left=0, right=1, max_latency_ms=2.0)
         sub_ch = next((ch for ch in corrs if roles.get(ch) == "sub"), None)
         if sub_ch is not None and {0, 1} <= set(ch_to_irs):
-            _, dlys0 = inter_channel_align(corrs, fs, arrivals or None)
+            _, dlys0 = inter_channel_align(corrs, fs, arrivals or None, roles=roles)
             xo_hz = float(xo_map.get(sub_ch, 80.0))
             corrs = align_crossover_phase(
                 corrs, main_channels=(0, 1), sub_channel=sub_ch,
@@ -274,7 +274,7 @@ def design_profile(
         pass
 
     # 5. Inter-channel level trims, arrival delays, and acoustic crossover alignment
-    gains, delays = inter_channel_align(corrs, fs, arrivals or None)
+    gains, delays = inter_channel_align(corrs, fs, arrivals or None, roles=roles)
     xo_align_info = None
     sub_ch = next((ch for ch in corrs if roles.get(ch) == "sub"), None)
     if sub_ch is not None and {0, 1} <= set(ch_to_irs) and sub_ch in ch_to_irs:

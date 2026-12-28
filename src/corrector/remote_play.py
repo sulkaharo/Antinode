@@ -509,7 +509,10 @@ def _play(profile: str, output: str, remember: bool = True) -> dict:
                 + ", ".join(str(g + 1) for g in gaps)
                 + ", which this routing marks as corrected -- it was designed for a different "
                   "speaker layout."}
-    gains, _ = inter_channel_align(corrs, fs)
+    from . import hardware as _hardware
+    _hw = _hardware.load()
+    roles = {int(s.out): str(s.role) for s in _hw.strips} if getattr(_hw, "strips", None) else None
+    gains, _ = inter_channel_align(corrs, fs, roles=roles)
     delays = {int(k): v for k, v in (meta.get("delays") or {}).items()}
     from . import loudness as _loud
     loud = (_loud.params(meta.get("loudness_ref", -20.0)) if meta.get("loudness") else None)

@@ -878,10 +878,10 @@ def headroom_volumes(corrections: dict):
 #: A channel whose measured response never rises within this of the loudest channel's mid-band level
 #: does not reproduce the mid-band at all -- it is a subwoofer, not a quiet main. Levels for such a
 #: channel mean nothing in that band and must not be compared there.
-BAND_LIMITED_BELOW_DB = -25.0
+BAND_LIMITED_BELOW_DB = -18.0
 
 
-def _level_trims(corrections: dict) -> dict:
+def _level_trims(corrections: dict, roles: dict | None = None) -> dict:
     """Per-channel attenuation so the channels match, comparing each pair where they OVERLAP.
 
     `level_db` is the median across 200-2000 Hz, which is the mid-band for a loudspeaker and the
@@ -891,16 +891,21 @@ def _level_trims(corrections: dict) -> dict:
     place as the arrival that had no transient and the plot that lifted the sub 44.7 dB -- a
     band-limited output judged by a full-range measure.
 
-    So a band-limited channel is identified (its mid-band sits far below the loudest channel's) and
-    left alone: its level relative to the mains is a CROSSOVER decision, set by the routing's own
-    gain and by what the alignment measures in the shared band, not by matching mid-band medians it
-    has no business having. Full-range channels are matched to each other exactly as before.
+    So a band-limited channel is identified (explicitly by `roles[ch] == "sub"` when routing is
+    known, or because its mid-band sits far below the loudest channel's) and left alone: its level
+    relative to the mains is a CROSSOVER decision, set by the routing's own gain and by what the
+    alignment measures in the shared band, not by matching mid-band medians it has no business
+    having. Full-range channels are matched to each other exactly as before.
     """
     levels = {ch: c.level_db for ch, c in corrections.items()}
     if not levels:
         return {}
+    role_map = {int(k): str(v) for k, v in (roles or {}).items()}
     loudest = max(levels.values())
-    full = {ch: lv for ch, lv in levels.items() if lv - loudest > BAND_LIMITED_BELOW_DB}
+    full = {
+        ch: lv for ch, lv in levels.items()
+        if role_map.get(int(ch)) != "sub" and (lv - loudest > BAND_LIMITED_BELOW_DB)
+    }
     if not full:                        # every channel is band-limited: nothing to match against
         return {ch: 0.0 for ch in levels}
     ref = min(full.values())
@@ -908,7 +913,7 @@ def _level_trims(corrections: dict) -> dict:
 
 
 def inter_channel_align(corrections: dict, fs: int, arrivals: dict | None = None,
-                        max_delay_ms: float = 20.0):
+                        max_delay_ms: float = 20.0, roles: dict | None = None):
     """Compute per-channel level trims and delays for inter-channel alignment.
 
     Level: attenuate louder channels down to the quietest (never boost) so L/R
@@ -920,7 +925,7 @@ def inter_channel_align(corrections: dict, fs: int, arrivals: dict | None = None
     """
     if not corrections:                 # passthrough / no correction designed
         return {}, {}
-    gains = _level_trims(corrections)
+    gains = _level_trims(corrections, roles=roles)
 
     delays = {}
     if arrivals:

@@ -92,6 +92,24 @@ def test_refine_profile_auto_trims_sub_from_acoustic_sum():
     assert any(c["name"] == "SUB" and c["max_db"] >= 1.8 for c in changes)
 
 
+def test_inter_channel_align_never_trims_mains_to_sub_stopband():
+    """Regression: a sub at -81 dB in 200-2000 Hz vs mains at -57 dB must NOT trim mains by -24 dB."""
+    from corrector.export import inter_channel_align
+
+    class _C:
+        def __init__(self, lv):
+            self.level_db = lv
+
+    corrs = {0: _C(-57.7), 1: _C(-57.4), 4: _C(-81.1), 7: _C(-58.9)}
+    gains_heuristic, _ = inter_channel_align(corrs, 48000)
+    assert gains_heuristic[0] > -2.0 and gains_heuristic[1] > -2.0 and gains_heuristic[4] == 0.0
+
+    # Even if a sub were only -10 dB below mains in the mids, explicit role='sub' must still exclude it
+    corrs_close = {0: _C(-57.7), 1: _C(-57.4), 4: _C(-68.0)}
+    gains_role, _ = inter_channel_align(corrs_close, 48000, roles={0: "main", 1: "main", 4: "sub"})
+    assert gains_role[0] == 0.0 and abs(gains_role[1] - (-0.3)) < 0.05 and gains_role[4] == 0.0
+
+
 def test_analyze_sweep_and_level_recordings():
     from corrector.sweep import make_sweep, staggered_excitation
 
