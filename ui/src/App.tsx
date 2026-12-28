@@ -195,16 +195,16 @@ export function App() {
                 >
                   <span className="inline-flex items-center gap-2">
                     <Server className="w-3.5 h-3.5 text-[#4ADE80]" />{' '}
-                    {state && state.host_label !== 'This computer'
+                    {state && !state.is_remote && state.host_label !== 'This computer'
                       ? `This appliance (${state.host_label})`
                       : 'This computer (Local)'}
                   </span>
                 </button>
-                {(!state || state.host_label === 'This computer') && (
+                {(!state || state.is_remote || state.host_label === 'This computer') && (
                   <button
                     onClick={() => switchHost('antinode.local')}
                     className={`w-full rounded-md px-3 py-2 text-left text-xs flex items-center justify-between border transition cursor-pointer ${
-                      state?.host === 'antinode.local'
+                      state?.is_remote && state?.host === 'antinode.local'
                         ? 'border-[#D4A359]/60 bg-[#D4A359]/10 text-[#E6BC78]'
                         : 'border-[#22252A] bg-[#0F1114] hover:border-[#32363E] text-[#ECEAE4]'
                     }`}
