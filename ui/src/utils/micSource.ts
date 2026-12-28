@@ -1,4 +1,4 @@
-import { api } from '../api'
+import { api, VerifyOutcome } from '../api'
 import { browserMicSupported, float32ToBase64, recordBrowserMic } from './browserMic'
 
 export type MicSource =
@@ -151,4 +151,56 @@ export async function runCaptureWithMic(
   })
   if (!up.ok) throw new Error(up.error || 'Upload/deconvolution failed')
   return { capturedPositions: Number(up.captured_positions || 0) }
+}
+
+/**
+ * Run a corrected Verification sweep (per speaker + full-system acoustic sum)
+ * using either an Engine Mic or a Browser Mic.
+ */
+export async function runVerifyWithMic(
+  mic: MicSource,
+  opts: { duration: number; calFile: string; target: string; nSpeakers: number },
+  onProgress: (pct: number, msg: string) => void
+): Promise<VerifyOutcome> {
+  if (mic.kind === 'engine') {
+    onProgress(5, 'Starting verification sweep...')
+    const { job_id } = await api.startVerify({
+      in_device: mic.id,
+      duration: opts.duration,
+      cal_file: opts.calFile,
+      target: opts.target,
+    })
+    const j = await pollJob(job_id, onProgress)
+    if (j.status === 'error') throw new Error(j.error || j.message || 'Verification failed')
+    return (j.result || { ok: true }) as VerifyOutcome
+  }
+
+  if (!browserMicSupported()) {
+    throw new Error('Open https://antinode.local to use a browser microphone.')
+  }
+  onProgress(0, 'Preparing Pi for corrected verification sweep...')
+  const estS = (Math.max(1, opts.nSpeakers) + 1) * (opts.duration + 1.5) + 4.5
+  let recordS = estS
+  const { pcm, sampleRate } = await recordBrowserMic(
+    mic.id,
+    recordS,
+    async () => {
+      const started = await api.browserVerifyStart({
+        duration: opts.duration,
+        cal_file: opts.calFile,
+        target: opts.target,
+      })
+      if (!started.ok) throw new Error(started.error || 'Could not start verification sweep')
+      if (started.record_s) recordS = started.record_s
+      onProgress(5, `Verifying ${started.n_channels || opts.nSpeakers + 1} groups (recording in browser)...`)
+    },
+    (frac) => onProgress(Math.round(frac * 92), 'Recording corrected verification sweep...')
+  )
+  onProgress(95, 'Scoring verified room response...')
+  const up = await api.browserVerifyUpload({
+    pcm_b64: float32ToBase64(pcm),
+    sample_rate: sampleRate,
+  })
+  if (!up.ok) throw new Error(up.error || 'Verification scoring failed')
+  return up
 }

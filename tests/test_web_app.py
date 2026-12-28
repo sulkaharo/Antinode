@@ -238,3 +238,45 @@ def test_capture_refuses_to_sweep_without_level_check():
         time.sleep(0.05)
     assert b._jobs[jid]["status"] == "error"
     assert "Level Check" in b._jobs[jid]["error"]
+
+
+def test_verify_scoring_and_refine_roundtrip():
+    """Verify scoring produces RMS deviation & curves, and refine_from_verify folds the residual."""
+    import numpy as np
+    from corrector import targets
+    from corrector.parallel import design_channel_parallel
+
+    fs = 48000
+    ir = np.zeros(fs // 4, dtype=np.float64)
+    ir[100] = 1.0
+    ir[180] = 0.25
+    tgt_fn = targets.target_fn("Vocal clarity")
+    c0 = design_channel_parallel([ir], fs, target_fn=tgt_fn, taps=4096)
+
+    b = AppBridge(initial_host="")
+    b._last_design = {
+        "corrs": {0: c0},
+        "meta": {"fs": fs, "target": "Vocal clarity"},
+        "save_name": "",
+        "tgt_name": "Vocal clarity",
+        "max_boost": 6.0,
+        "cap_by_ch": {},
+        "mask_by_ch": {},
+        "fs": fs,
+        "role_by_ch": {0: "main"},
+        "name_by_ch": {0: "FL"},
+        "n_positions": 1,
+        "cal_path": "",
+        "best_dev_target": None,
+        "refine_passes": 0,
+    }
+    scored = b._score_verify({0: ir}, [[0]], fs, "", "Vocal clarity", {0: "main"})
+    assert scored["ok"] is True
+    assert scored["dev_target"] is not None
+    assert scored["can_refine"] is True
+    assert scored["curve"] and len(scored["curve"]["f"]) > 50
+
+    ref = b.refine_from_verify({"target": "Vocal clarity"})
+    assert ref["ok"] is True, ref
+    assert ref["refine_passes"] == 1
+    assert ref["before_after"] and len(ref["before_after"]["f"]) > 50

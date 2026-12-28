@@ -176,6 +176,9 @@ class AppBridge:
         }
         self._browser_cap: dict[str, Any] | None = None
         self._browser_lvl: dict[str, Any] | None = None
+        self._browser_ver: dict[str, Any] | None = None
+        self._last_design: dict[str, Any] | None = None
+        self._last_verify: dict[str, Any] | None = None
 
     def rt(self, host: str | None = None) -> Runtime:
         h = (self.host if host is None else host).strip()
@@ -595,12 +598,44 @@ class AppBridge:
             "findings": findings,
         }
 
+    @staticmethod
+    def _build_before_after(corrs: dict, tgt_fn, role_by_ch: dict) -> dict | None:
+        grid = np.geomspace(20.0, 20000.0, 220)
+        before_mags, after_mags = [], []
+        plot_chans = [ch for ch in corrs if role_by_ch.get(ch) != "sub"] or list(corrs)
+        for ch in plot_chans:
+            c = corrs[ch]
+            if getattr(c, "freqs", None) is not None:
+                if getattr(c, "measured_db", None) is not None:
+                    before_mags.append(np.interp(grid, c.freqs, c.measured_db))
+                if getattr(c, "predicted_db", None) is not None:
+                    after_mags.append(np.interp(grid, c.freqs, c.predicted_db))
+        tgt_db = np.asarray(tgt_fn(grid), float)
+        if not (before_mags and after_mags):
+            return None
+        b_avg = smooth_erb(grid, np.mean(before_mags, axis=0), "db")
+        a_avg = smooth_erb(grid, np.mean(after_mags, axis=0), "db")
+        return {
+            "f": [round(float(x), 1) for x in grid],
+            "before": [round(float(x), 2) for x in b_avg],
+            "after": [round(float(x), 2) for x in a_avg],
+            "target": [round(float(x), 2) for x in tgt_db],
+        }
+
     def start_design_job(self, body: dict) -> dict:
         job_id = uuid.uuid4().hex[:10]
         job = {"id": job_id, "status": "running", "progress": 0.0, "message": "Loading measurement...", "result": None, "error": ""}
         self._jobs[job_id] = job
 
         def _worker():
+            t_start = time.monotonic()
+
+            def _tick(pct: float, stage: str, msg: str) -> None:
+                job["progress"] = round(float(pct), 3)
+                job["stage"] = stage
+                job["elapsed_s"] = round(time.monotonic() - t_start, 1)
+                job["message"] = msg
+
             try:
                 meas_name = str(body.get("measurement") or "")
                 tgt_name = str(body.get("target") or "Harman")
@@ -610,6 +645,7 @@ class AppBridge:
                 save_name = str(body.get("save_name") or "").strip()
                 push_to_pi = bool(body.get("push", False))
 
+                _tick(0.05, "load", f"Loading measurement '{meas_name}'...")
                 positions, groups, arrivals, fs, cal_path, _lat = _store.load_measurement(meas_name)
                 tgt_fn = _targets.target_fn(tgt_name) if tgt_name in _targets.TARGETS else default_target
 
@@ -645,12 +681,13 @@ class AppBridge:
                 # 2. Common-pole modal decay control (CAP biquads)
                 cap_by_ch: dict[int, list] = {}
                 mask_by_ch: dict[int, Any] = {}
+                cap_sos_by_ch: dict[int, Any] = {}
                 mode_freqs = None
                 t60_hint = 0.45
                 try:
-                    from .modal import cap_no_boost_mask, cap_sections, common_poles
-                    job["message"] = "Analysing room modes (CAP)..."
-                    modes = common_poles(ch_to_irs, fs)
+                    from .modal import cap_no_boost_mask, cap_sections, cap_sos, estimate_common_poles
+                    _tick(0.10, "cap", "Analysing room modes (CAP)...")
+                    modes = estimate_common_poles(ch_to_irs, fs)
                     if modes:
                         mode_freqs = [m.f_hz for m in modes]
                         t60_hint = max(float(np.median([m.t60_s for m in modes])), 0.15)
@@ -658,48 +695,56 @@ class AppBridge:
                             secs = cap_sections(modes, ch, fs)
                             if secs:
                                 cap_by_ch[ch] = secs
+                                cap_sos_by_ch[ch] = cap_sos(secs)
                                 mask_by_ch[ch] = cap_no_boost_mask(secs, fs, 1 << 16)
                 except Exception:
-                    cap_by_ch, mask_by_ch = {}, {}
+                    cap_by_ch, mask_by_ch, cap_sos_by_ch = {}, {}, {}
 
-                def _cap_sos(ch: int):
-                    secs = cap_by_ch.get(ch)
-                    if not secs:
-                        return None
-                    return np.asarray(
-                        [[s["b0"], s["b1"], s["b2"], 1.0, s["a1"], s["a2"]] for s in secs],
-                        dtype=float,
-                    )
-
-                # 3. Per-channel design (Fixed-Pole Parallel 0 ms default, or Mixed-Phase FIR)
+                # 3. Per-channel design in parallel across CPU cores (LAPACK releases the GIL)
+                from concurrent.futures import ThreadPoolExecutor, as_completed
                 corrs = {}
                 n_ch = len(chans)
-                for idx, ch in enumerate(chans):
-                    job["progress"] = round(idx / max(1, n_ch + 1), 2)
-                    lbl = name_by_ch.get(ch) or f"Ch {ch + 1}"
-                    job["message"] = f"Designing {lbl} ({idx + 1}/{n_ch})..."
+                _tick(0.15, "channels", f"Designing {n_ch} channels in parallel...")
+
+                def _design_one(ch: int):
                     irs = ch_to_irs[ch]
+                    sos = cap_sos_by_ch.get(ch)
+                    mask = mask_by_ch.get(ch)
                     if realization in ("parallel", "parallel-phase"):
                         from .parallel import design_channel_parallel
-                        c = design_channel_parallel(
+                        return ch, design_channel_parallel(
                             irs, fs, target_fn=tgt_fn, taps=16384, cal=cal,
                             max_boost_db=max_boost, protect_f=35.0,
                             mode_freqs=mode_freqs, t60_hint=t60_hint,
-                            prefilter_sos=_cap_sos(ch),
-                            no_boost_mask=mask_by_ch.get(ch),
+                            prefilter_sos=sos,
+                            no_boost_mask=mask,
                             strength=strength,
                         )
-                    else:
-                        c = design_channel(
-                            irs, fs, taps=16384, cal=cal, target_fn=tgt_fn,
-                            max_boost_db=max_boost, strength=strength,
-                            prefilter_sos=_cap_sos(ch),
-                            no_boost_mask=mask_by_ch.get(ch),
+                    return ch, design_channel(
+                        irs, fs, taps=16384, cal=cal, target_fn=tgt_fn,
+                        max_boost_db=max_boost, strength=strength,
+                        prefilter_sos=sos,
+                        no_boost_mask=mask,
+                    )
+
+                workers = min(max(1, os.cpu_count() or 4), max(1, n_ch), 4)
+                done_ch = 0
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futs = [pool.submit(_design_one, ch) for ch in chans]
+                    for fut in as_completed(futs):
+                        ch, c = fut.result()
+                        corrs[ch] = c
+                        done_ch += 1
+                        lbl = name_by_ch.get(ch) or f"Ch {ch + 1}"
+                        _tick(
+                            0.15 + 0.65 * (done_ch / max(1, n_ch)),
+                            "channels",
+                            f"Designed {lbl} ({done_ch}/{n_ch})...",
                         )
-                    corrs[ch] = c
+                corrs = {ch: corrs[ch] for ch in sorted(corrs)}
 
                 # 4. Multichannel coherence: symmetric pairs, L-C-R matching, ITD & XO all-pass
-                job["message"] = "Matching pairs, L-C-R & phase..."
+                _tick(0.84, "coherence", "Matching pairs, L-C-R & crossover phase...")
                 from .export import inter_channel_align
                 try:
                     from .design import (
@@ -711,7 +756,6 @@ class AppBridge:
                             corrs, left=0, right=1, max_boost_db=max_boost,
                             no_boost_mask=mask_by_ch or None,
                         )
-                        # L-C-R front-stage ERB timbre matching (>80 Hz, never include sub)
                         c_ch = next(
                             (ch for ch in corrs if ch not in (0, 1)
                              and role_by_ch.get(ch) != "sub"
@@ -723,7 +767,6 @@ class AppBridge:
                                 corrs, (0, 1, c_ch), f_lo=80.0, max_boost_db=max_boost,
                                 no_boost_mask=mask_by_ch or None,
                             )
-                        # Symmetric surround pairs (RL/RR, SL/SR)
                         for pair_names in (("RL", "RR"), ("SL", "SR")):
                             l_ch = next((ch for ch in corrs if name_by_ch.get(ch) == pair_names[0]), None)
                             r_ch = next((ch for ch in corrs if name_by_ch.get(ch) == pair_names[1]), None)
@@ -733,7 +776,6 @@ class AppBridge:
                                     no_boost_mask=mask_by_ch or None,
                                 )
                         corrs = align_interaural_phase(corrs, left=0, right=1, max_latency_ms=2.0)
-                    # Subwoofer-to-mains crossover phase alignment
                     sub_ch = next((ch for ch in corrs if role_by_ch.get(ch) == "sub"), None)
                     if sub_ch is not None and {0, 1} <= set(ch_to_irs):
                         _, dlys0 = inter_channel_align(corrs, fs, arrivals or None)
@@ -752,63 +794,73 @@ class AppBridge:
 
                 # 5. Inter-channel level trims & arrival delays
                 _gains, delays = inter_channel_align(corrs, fs, arrivals or None)
+                ba = self._build_before_after(corrs, tgt_fn, role_by_ch)
 
-                # Build Before/After/Target preview averaged across non-sub channels (or all if only sub)
-                grid = np.geomspace(20.0, 20000.0, 220)
-                before_mags, after_mags = [], []
-                plot_chans = [ch for ch in corrs if role_by_ch.get(ch) != "sub"] or list(corrs)
-                for ch in plot_chans:
-                    c = corrs[ch]
-                    if getattr(c, "freqs", None) is not None:
-                        if getattr(c, "measured_db", None) is not None:
-                            before_mags.append(np.interp(grid, c.freqs, c.measured_db))
-                        if getattr(c, "predicted_db", None) is not None:
-                            after_mags.append(np.interp(grid, c.freqs, c.predicted_db))
-
-                tgt_db = np.asarray(tgt_fn(grid), float)
-                ba = None
-                if before_mags and after_mags:
-                    b_avg = smooth_erb(grid, np.mean(before_mags, axis=0), "db")
-                    a_avg = smooth_erb(grid, np.mean(after_mags, axis=0), "db")
-                    ba = {
-                        "f": [round(float(x), 1) for x in grid],
-                        "before": [round(float(x), 2) for x in b_avg],
-                        "after": [round(float(x), 2) for x in a_avg],
-                        "target": [round(float(x), 2) for x in tgt_db],
-                    }
+                from .gui_data import _code_stamp
+                meta_out = {
+                    "fs": int(fs),
+                    "n_channels": len(corrs),
+                    "target": tgt_name,
+                    "strength": strength,
+                    "max_boost": max_boost,
+                    "realization": realization,
+                    "source": meas_name,
+                    "created": time.strftime("%Y-%m-%d"),
+                    "code_stamp": _code_stamp(),
+                    "delays": {str(k): round(float(v), 3) for k, v in (delays or {}).items()},
+                    "cap": {str(k): v for k, v in cap_by_ch.items()},
+                    "ba": ba,
+                }
+                self._last_design = {
+                    "corrs": corrs,
+                    "meta": meta_out,
+                    "save_name": save_name,
+                    "tgt_name": tgt_name,
+                    "max_boost": max_boost,
+                    "cap_by_ch": cap_by_ch,
+                    "mask_by_ch": mask_by_ch,
+                    "fs": fs,
+                    "role_by_ch": role_by_ch,
+                    "name_by_ch": name_by_ch,
+                    "n_positions": len(positions),
+                    "cal_path": cal_path or "",
+                    "best_dev_target": None,
+                    "refine_passes": 0,
+                }
 
                 if save_name and corrs:
-                    job["message"] = f"Saving profile '{save_name}'..."
-                    from .gui_data import _code_stamp
-                    meta = {
-                        "fs": int(fs),
-                        "n_channels": len(corrs),
-                        "target": tgt_name,
-                        "strength": strength,
-                        "max_boost": max_boost,
-                        "realization": realization,
-                        "source": meas_name,
-                        "created": time.strftime("%Y-%m-%d"),
-                        "code_stamp": _code_stamp(),
-                        "delays": {str(k): round(float(v), 3) for k, v in (delays or {}).items()},
-                        "cap": {str(k): v for k, v in cap_by_ch.items()},
-                        "ba": ba,
-                    }
-                    _store.save_profile(save_name, corrs, meta)
+                    _tick(0.92, "save", f"Saving profile '{save_name}'...")
+                    _store.save_profile(save_name, corrs, meta_out)
                     self._sync_cache = (0.0, "", {})
                     if push_to_pi and self.host:
-                        job["message"] = f"Sending '{save_name}' to {self.host}..."
+                        _tick(0.96, "save", f"Sending '{save_name}' to {self.host}...")
                         err = transfer(self._local, self.rt(), save_name, play=True)
                         if err:
                             job["error"] = f"Saved locally, but push failed: {err}"
                         self._sync_cache = (0.0, "", {})
+                    elif push_to_pi and not self.host:
+                        try:
+                            self.rt().play(save_name)
+                        except Exception:
+                            pass
 
-                job["progress"] = 1.0
+                elapsed = round(time.monotonic() - t_start, 1)
+                _tick(
+                    1.0,
+                    "done",
+                    f"Saved '{save_name}' in {elapsed:.1f}s" if save_name else f"Design complete in {elapsed:.1f}s",
+                )
                 job["status"] = "done"
-                job["message"] = f"Saved '{save_name}'" if save_name else "Design complete"
-                job["result"] = {"before_after": ba, "saved": save_name, "channels": len(corrs)}
+                job["result"] = {
+                    "before_after": ba,
+                    "saved": save_name,
+                    "channels": len(corrs),
+                    "elapsed_s": elapsed,
+                }
             except Exception as e:
                 job["status"] = "error"
+                job["stage"] = "error"
+                job["elapsed_s"] = round(time.monotonic() - t_start, 1)
                 job["error"] = str(e)
                 job["message"] = f"Failed: {e}"
 
@@ -1543,6 +1595,377 @@ class AppBridge:
         finally:
             self._pi_release(bool(sess.get("prepared")), bool(sess.get("on_pi_direct")))
 
+    # ---- Verify Correction & Closed-Loop Refinement -------------------------
+
+    def _score_verify(self, irs: dict, groups: list, fs: int, cal_path: str,
+                      tgt_name: str, role_by_ch: dict) -> dict:
+        """Score a corrected re-measurement against the target and last design's prediction."""
+        from .analyze import reference_level, smooth_variable_octave
+        from .design import spatial_stats
+        from .tune import CONVERGED_DB, REGRESSED_DB, deviation_db
+
+        tgt_fn = _targets.target_fn(tgt_name) if tgt_name in _targets.TARGETS else default_target
+        cal = None
+        if cal_path and os.path.isfile(cal_path):
+            try:
+                from .measure import load_calibration
+                cal = load_calibration(cal_path)
+            except Exception:
+                cal = None
+
+        nfft = 1 << 16
+        grid = np.geomspace(20.0, 20000.0, 220)
+        achieved_by_ch: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+        devs, resid = [], []
+        sum_curve = None
+        sum_dev = None
+        last = self._last_design or {}
+        corrs = last.get("corrs") or {}
+
+        for gi, ir in irs.items():
+            if gi >= len(groups) or ir is None:
+                continue
+            g = groups[gi]
+            is_sum = len(g) > 1
+            f, db, _ = spatial_stats([ir], fs, nfft)
+            if cal is not None:
+                db = cal.correct_magnitude_db(f, db)
+            db = db - reference_level(f, db)
+            m = f > 0
+            fm = f[m]
+            db_s = smooth_variable_octave(fm, db[m], frac_lo=12.0, frac_hi=3.0, f_hi=2000.0, domain="db")
+            if is_sum:
+                sum_dev = round(float(deviation_db(fm, db_s, tgt_fn)), 2)
+                sum_curve = smooth_erb(grid, np.interp(grid, fm, db_s), "db")
+                continue
+            ch = int(g[0])
+            achieved_by_ch[ch] = (fm, db_s)
+            if role_by_ch.get(ch) != "sub":
+                devs.append(deviation_db(fm, db_s, tgt_fn))
+            if ch in corrs and getattr(corrs[ch], "predicted_db", None) is not None:
+                cf = np.asarray(corrs[ch].freqs, float)
+                pred = np.interp(fm, cf, np.asarray(corrs[ch].predicted_db, float))
+                r = smooth_erb(fm, db_s - pred, "db")
+                mid = (fm >= 200) & (fm <= 2000)
+                if mid.any():
+                    r = r - np.median(r[mid])
+                mb = (fm >= 40) & (fm <= 16000)
+                if mb.any():
+                    resid.append(float(np.sqrt(np.mean(r[mb] ** 2))))
+
+        dev_target = round(float(np.mean(devs)), 2) if devs else None
+        residual = round(float(np.mean(resid)), 2) if resid else None
+
+        plot_chans = [ch for ch in achieved_by_ch if role_by_ch.get(ch) != "sub"] or list(achieved_by_ch)
+        ach_avg = None
+        if plot_chans:
+            stacked = [np.interp(grid, achieved_by_ch[ch][0], achieved_by_ch[ch][1]) for ch in plot_chans]
+            ach_avg = smooth_erb(grid, np.mean(stacked, axis=0), "db")
+
+        verdict = "verified"
+        prev_best = last.get("best_dev_target")
+        if dev_target is not None and prev_best is not None:
+            delta = prev_best - dev_target
+            if delta >= CONVERGED_DB:
+                verdict = "improved"
+            elif delta < -REGRESSED_DB:
+                verdict = "regressed"
+            else:
+                verdict = "converged"
+        if dev_target is not None and (prev_best is None or dev_target < prev_best) and self._last_design is not None:
+            self._last_design["best_dev_target"] = dev_target
+
+        curve = {
+            "f": [round(float(x), 1) for x in grid],
+            "achieved": [round(float(x), 2) for x in ach_avg] if ach_avg is not None else None,
+            "sum": [round(float(x), 2) for x in sum_curve] if sum_curve is not None else None,
+        }
+        self._last_verify = {
+            "achieved": achieved_by_ch,
+            "dev_target": dev_target,
+            "dev_sum": sum_dev,
+            "residual": residual,
+            "verdict": verdict,
+            "curve": curve,
+            "target": tgt_name,
+            "fs": fs,
+        }
+        return {
+            "ok": True,
+            "dev_target": dev_target,
+            "dev_sum": sum_dev,
+            "residual": residual,
+            "verdict": verdict,
+            "can_refine": bool(self._last_design and achieved_by_ch),
+            "refine_passes": int((self._last_design or {}).get("refine_passes", 0)),
+            "curve": curve,
+        }
+
+    def start_verify_job(self, body: dict) -> dict:
+        """Re-measure through the active correction using an Engine Mic (local or split)."""
+        from . import plat as _plat
+        from .runtime import MeasureParams
+
+        job_id = uuid.uuid4().hex[:10]
+        job = {"id": job_id, "status": "running", "progress": 0.0, "message": "Preparing verification sweep...", "result": None, "error": ""}
+        self._jobs[job_id] = job
+
+        def _worker():
+            try:
+                rt = self.rt()
+                cfg = rt.get_config()
+                if cfg is None:
+                    raise RuntimeError("No speaker routing configured yet.")
+                cfg.normalise()
+                in_dev = str(body.get("in_device") or "").strip()
+                if not in_dev:
+                    raise RuntimeError("Select a measurement microphone first.")
+                measured = sorted([st for st in cfg.strips if st.measure], key=lambda s: s.out)
+                if not measured:
+                    raise RuntimeError("No measurable output channels in current routing.")
+                outs = [st.out for st in measured]
+                groups = [[o] for o in outs] + ([outs] if len(outs) > 1 else [])
+                fs = int(cfg.fs or 48000)
+                duration = float(body.get("duration") or 4.0)
+                tgt_name = str(body.get("target") or (self._last_design or {}).get("tgt_name") or "Vocal clarity")
+                cal_name = str(body.get("cal_file") or "").strip()
+                cal_path = str(self._cal_dir() / Path(cal_name).name) if cal_name else str((self._last_design or {}).get("cal_path") or "")
+                out_dev = (cfg.output_devices() or [cfg.playback_device])[0] if (cfg.output_devices() or cfg.playback_device) else ""
+                through_engines = bool(self.host or _plat.IS_LINUX)
+                exc = self._capture.get("excitation_dbfs")
+                params = MeasureParams(
+                    out_device=out_dev,
+                    in_device=in_dev,
+                    n_channels=max(len(cfg.strips), cfg.outputs),
+                    groups=groups,
+                    fs=fs,
+                    duration=duration,
+                    ir_seconds=1.0,
+                    arrivals=False,
+                    through_engines=through_engines,
+                    include_correction=True,
+                    excitation_dbfs=exc if exc is not None else -26.0,
+                )
+                local_names = {m["name"] for m in self._list_mics(self._local)} if self.host else set()
+                use_split = bool(self.host and in_dev in local_names)
+                if use_split or not self.host:
+                    perm_err = _ensure_macos_mic_permission()
+                    if perm_err:
+                        raise RuntimeError(perm_err)
+                if use_split:
+                    from .runtime import measure_split
+                    mon: dict[str, Any] = {"stage": "preparing", "play_frac": 0.0}
+                    done_ev = threading.Event()
+                    def _poll():
+                        while not done_ev.is_set():
+                            job["progress"] = round(min(0.95, float(mon.get("play_frac") or 0.0)), 2)
+                            job["message"] = f"Verifying ({mon.get('stage') or 'sweeping'})..."
+                            done_ev.wait(0.2)
+                    poller = threading.Thread(target=_poll, daemon=True)
+                    poller.start()
+                    try:
+                        res = measure_split(rt, in_dev, params, monitor=mon)
+                    finally:
+                        done_ev.set()
+                        poller.join(timeout=1.0)
+                    if res.error:
+                        raise RuntimeError(res.error)
+                    irs = res.irs or {}
+                else:
+                    err = rt.measure_start(params)
+                    if err:
+                        raise RuntimeError(err)
+                    while True:
+                        st = rt.measure_status()
+                        job["progress"] = round(min(0.95, float(st.progress or 0.0)), 2)
+                        job["message"] = st.detail or "Verifying through active correction..."
+                        if st.status == "done":
+                            irs = st.irs or {}
+                            break
+                        if st.status in ("error", "cancelled"):
+                            raise RuntimeError(st.error or f"Verification {st.status}")
+                        time.sleep(0.25)
+
+                role_by_ch = {int(s.out): str(s.role) for s in cfg.strips}
+                scored = self._score_verify(irs, groups, fs, cal_path, tgt_name, role_by_ch)
+                job["progress"] = 1.0
+                job["status"] = "done"
+                job["message"] = f"Verified: {scored['dev_target']} dB RMS from target"
+                job["result"] = scored
+            except Exception as e:
+                job["status"] = "error"
+                job["error"] = str(e)
+                job["message"] = f"Verify failed: {e}"
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"job_id": job_id}
+
+    def browser_verify_start(self, body: dict) -> dict:
+        """Start a corrected verification sweep (per speaker + acoustic sum) for a browser mic."""
+        from . import plat as _plat
+        from .runtime import MeasureParams
+        from .sweep import make_sweep, staggered_excitation
+
+        rt = self.rt()
+        cfg = rt.get_config()
+        if cfg is None:
+            return {"ok": False, "error": "No speaker routing configured yet."}
+        cfg.normalise()
+        measured = sorted([st for st in cfg.strips if st.measure], key=lambda s: s.out)
+        if not measured:
+            return {"ok": False, "error": "No measurable output channels in current routing."}
+        outs = [st.out for st in measured]
+        groups = [[o] for o in outs] + ([outs] if len(outs) > 1 else [])
+        duration = float(body.get("duration") or 3.0)
+        fs = int(cfg.fs or 48000)
+        tgt_name = str(body.get("target") or (self._last_design or {}).get("tgt_name") or "Vocal clarity")
+        cal_name = str(body.get("cal_file") or "").strip()
+        cal_path = str(self._cal_dir() / Path(cal_name).name) if cal_name else str((self._last_design or {}).get("cal_path") or "")
+        out_dev = (cfg.output_devices() or [cfg.playback_device])[0] if (cfg.output_devices() or cfg.playback_device) else ""
+        through_engines = bool(self.host or _plat.IS_LINUX)
+        exc = self._capture.get("excitation_dbfs")
+        params = MeasureParams(
+            out_device=out_dev,
+            in_device="browser",
+            n_channels=max(len(cfg.strips), cfg.outputs),
+            groups=groups,
+            fs=fs,
+            duration=duration,
+            ir_seconds=1.0,
+            arrivals=False,
+            through_engines=through_engines,
+            include_correction=True,
+            excitation_dbfs=exc if exc is not None else -26.0,
+        )
+        prepared, on_pi_direct, perr = self._pi_prepare(params)
+        if perr:
+            return {"ok": False, "error": f"Could not prepare engine for verification: {perr}"}
+
+        sweep = make_sweep(duration=params.duration, fs=params.fs, f2=params.usable_f2())
+        sched = staggered_excitation(sweep, params.n_channels, params.groups)
+        duration_s = float(len(sched.buffer)) / float(sweep.fs)
+        play_err = {"e": ""}
+
+        def _play():
+            time.sleep(0.35)
+            if on_pi_direct:
+                from . import remote_measure as _rm
+                r = _rm.play_sweep(params.as_dict())
+                play_err["e"] = str(r.get("error") or "") if isinstance(r, dict) else ""
+            else:
+                play_err["e"] = rt.play_sweep(params) or ""
+
+        th = threading.Thread(target=_play, daemon=True)
+        th.start()
+        self._browser_ver = {
+            "params": params, "groups": groups, "fs": sweep.fs, "cal_path": cal_path,
+            "tgt_name": tgt_name, "prepared": prepared, "on_pi_direct": on_pi_direct,
+            "thread": th, "play_err": play_err, "cfg": cfg, "sweep": sweep, "sched": sched,
+        }
+        return {
+            "ok": True,
+            "fs": int(sweep.fs),
+            "duration_s": round(duration_s, 2),
+            "record_s": round(duration_s + 2.5, 2),
+            "n_channels": len(groups),
+        }
+
+    def browser_verify_upload(self, body: dict) -> dict:
+        """Deconvolve and score a browser-recorded corrected verification sweep."""
+        from .sweep import correct_clock_drift, deconvolve, extract_scheduled
+
+        sess = self._browser_ver
+        self._browser_ver = None
+        if not sess:
+            return {"ok": False, "error": "No active browser verification session."}
+        try:
+            sess["thread"].join(timeout=20.0)
+            if sess["play_err"]["e"]:
+                return {"ok": False, "error": f"Verification sweep failed: {sess['play_err']['e']}"}
+            fs = int(sess["fs"])
+            rec = self._decode_browser_pcm(body, fs)
+            peak = float(np.max(np.abs(rec))) if len(rec) else 0.0
+            if peak < 1e-3:
+                return {"ok": False, "error": "Browser microphone heard nothing during verification."}
+            sweep = sess["sweep"]
+            sched = sess["sched"]
+            pad_s = 3.0
+            y = np.abs(deconvolve(rec, sweep))
+            nominal0 = sched.starts[0] + sweep.ref_index
+            win = min(len(y), nominal0 + int((pad_s * 2 + 1.0) * fs))
+            found0 = int(np.argmax(y[:win]))
+            shift = found0 - nominal0
+            if shift > 0:
+                rec = rec[shift:]
+            elif shift < 0:
+                rec = np.concatenate([np.zeros(-shift), rec])
+            rec, _ppm = correct_clock_drift(rec, sched, sweep)
+            length = int(sess["params"].ir_seconds * fs)
+            pre = int(5.0e-3 * fs)
+            irs = extract_scheduled(rec, sched, sweep, length=length, pre=pre, return_arrivals=False)
+            role_by_ch = {int(s.out): str(s.role) for s in sess["cfg"].strips}
+            return self._score_verify(irs, sess["groups"], fs, sess["cal_path"], sess["tgt_name"], role_by_ch)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+        finally:
+            self._pi_release(bool(sess.get("prepared")), bool(sess.get("on_pi_direct")))
+
+    def refine_from_verify(self, body: dict) -> dict:
+        """Fold the measured verification residual back into the last designed profile (damped)."""
+        from .design import refine_from_measured
+        from .tune import DAMPING
+
+        last = self._last_design
+        ver = self._last_verify
+        if not last or not ver or not ver.get("achieved"):
+            return {"ok": False, "error": "Generate a profile and run Verify first before refining."}
+
+        tgt_name = str(body.get("target") or last.get("tgt_name") or "Vocal clarity")
+        tgt_fn = _targets.target_fn(tgt_name) if tgt_name in _targets.TARGETS else default_target
+        refined = refine_from_measured(
+            last["corrs"],
+            ver["achieved"],
+            tgt_fn,
+            max_trim_db=3.0,
+            max_boost_db=float(last.get("max_boost", 6.0)),
+            no_boost_mask=last.get("mask_by_ch") or None,
+            damping=float(body.get("damping", DAMPING)),
+            seat_weighted=int(last.get("n_positions", 1)) > 1,
+        )
+        last["corrs"] = refined
+        last["refine_passes"] = int(last.get("refine_passes", 0)) + 1
+        ba = self._build_before_after(refined, tgt_fn, last.get("role_by_ch") or {})
+        meta_out = dict(last["meta"])
+        meta_out["ba"] = ba
+        meta_out["refine_passes"] = last["refine_passes"]
+        last["meta"] = meta_out
+
+        save_name = str(body.get("save_name") or last.get("save_name") or "").strip()
+        pushed = False
+        push_err = ""
+        if save_name:
+            _store.save_profile(save_name, refined, meta_out)
+            self._sync_cache = (0.0, "", {})
+            if self.host:
+                push_err = transfer(self._local, self.rt(), save_name, play=True) or ""
+                pushed = not push_err
+            else:
+                try:
+                    self.rt().play(save_name)
+                    pushed = True
+                except Exception as e:
+                    push_err = str(e)
+            self._sync_cache = (0.0, "", {})
+
+        return {
+            "ok": True,
+            "saved": save_name,
+            "pushed": pushed,
+            "push_error": push_err,
+            "refine_passes": last["refine_passes"],
+            "before_after": ba,
+        }
+
     def measure_save(self, body: dict) -> dict:
         name = str(body.get("name") or "").strip()
         if not name:
@@ -1667,6 +2090,14 @@ def handle_api_post(bridge: AppBridge, path: str, body: dict) -> tuple[int, Any]
     if path == "/api/app/measure/cancel":
         bridge.rt().cancel()
         return 200, {"ok": True}
+    if path == "/api/app/verify/start":
+        return 200, bridge.start_verify_job(body)
+    if path == "/api/app/verify/browser_start":
+        return 200, bridge.browser_verify_start(body)
+    if path == "/api/app/verify/browser_upload":
+        return 200, bridge.browser_verify_upload(body)
+    if path == "/api/app/verify/refine":
+        return 200, bridge.refine_from_verify(body)
     return None
 
 

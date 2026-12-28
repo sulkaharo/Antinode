@@ -17,13 +17,13 @@ Two rules that go with it:
 
 ## Do not read these whole
 
+* `web_app.py` -- 2218 lines
 * `gui_workers.py` -- 2204 lines
-* `web_app.py` -- 1772 lines
 * `remote.py` -- 1468 lines
 * `design.py` -- 1403 lines
 * `gui_feat_routing.py` -- 1289 lines
 * `export.py` -- 1215 lines
-* `parallel.py` -- 1148 lines
+* `parallel.py` -- 1164 lines
 * `hardware.py` -- 1025 lines
 
 ## Every module
@@ -350,7 +350,7 @@ Real-time analysis helpers for live visualization.
 
 `tap_channel_order`, `tap_format_order`, `SpectrumMonitor`, `corrected_bands`
 
-### `parallel.py` (1148 lines)
+### `parallel.py` (1164 lines)
 
 Fixed-pole parallel filters: correction with long memory and zero latency.
 
@@ -576,7 +576,7 @@ Closing the loop: measure the corrected system, and let what it says change the 
 
 `deviation_db`, `Alignment`, `align_crossover`, `Pass`, `Run`, `decide`
 
-### `web_app.py` (1772 lines)
+### `web_app.py` (2218 lines)
 
 Clean local web backend (BFF) for the modern Antinode Web/Desktop UI.
 

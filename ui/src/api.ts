@@ -176,6 +176,38 @@ export const api = {
       body: JSON.stringify({}),
     }),
 
+  startVerify: (body: { in_device: string; duration?: number; cal_file?: string; target?: string }) =>
+    req<{ job_id: string }>('/api/app/verify/start', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  browserVerifyStart: (body: { duration?: number; cal_file?: string; target?: string }) =>
+    req<{ ok: boolean; fs?: number; duration_s?: number; record_s?: number; n_channels?: number; error?: string }>(
+      '/api/app/verify/browser_start',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+
+  browserVerifyUpload: (body: { pcm_b64: string; sample_rate: number }) =>
+    req<VerifyOutcome>('/api/app/verify/browser_upload', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  refineFromVerify: (body: { save_name?: string; target?: string; damping?: number }) =>
+    req<{
+      ok: boolean
+      saved?: string
+      pushed?: boolean
+      push_error?: string
+      refine_passes?: number
+      before_after?: { f: number[]; before: number[]; after: number[]; target: number[] } | null
+      error?: string
+    }>('/api/app/verify/refine', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   startDesign: (body: Record<string, any>) =>
     req<{ job_id: string }>('/api/app/design', {
       method: 'POST',
@@ -187,8 +219,22 @@ export const api = {
       id: string
       status: 'running' | 'done' | 'error'
       progress: number
+      stage?: string
+      elapsed_s?: number
       message: string
       error: string
       result: any
     }>(`/api/app/jobs/${encodeURIComponent(id)}`),
+}
+
+export interface VerifyOutcome {
+  ok: boolean
+  dev_target?: number | null
+  dev_sum?: number | null
+  residual?: number | null
+  verdict?: 'verified' | 'improved' | 'converged' | 'regressed'
+  can_refine?: boolean
+  refine_passes?: number
+  curve?: { f: number[]; achieved: number[] | null; sum: number[] | null } | null
+  error?: string
 }

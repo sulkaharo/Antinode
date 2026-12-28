@@ -8,7 +8,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react'
-import { api } from '../api'
+import { api, type VerifyOutcome } from '../api'
 import { FreqChart, type PlotSeries } from '../components/FreqChart'
 import type { AppState, MeasurementDetail, ProfileSummary } from '../types'
 import {
@@ -19,6 +19,7 @@ import {
 import {
   runCaptureWithMic,
   runLevelCheckWithMic,
+  runVerifyWithMic,
   type LevelCheckChannel,
   type MicSource,
 } from '../utils/micSource'
@@ -43,7 +44,12 @@ export function CalibrateView({ state, onRefresh }: Props) {
   const [showAdv, setShowAdv] = useState(false)
   const [jobMsg, setJobMsg] = useState('')
   const [jobPct, setJobPct] = useState<number | null>(null)
+  const [jobElapsed, setJobElapsed] = useState<number | null>(null)
   const [designBA, setDesignBA] = useState<{ f: number[]; before: number[]; after: number[]; target: number[] } | null>(null)
+  const [verPct, setVerPct] = useState<number | null>(null)
+  const [verMsg, setVerMsg] = useState('')
+  const [verResult, setVerResult] = useState<VerifyOutcome | null>(null)
+  const [refining, setRefining] = useState(false)
 
   const [measDetail, setMeasDetail] = useState<MeasurementDetail | null>(null)
   const [loadingMeas, setLoadingMeas] = useState(false)
@@ -261,6 +267,7 @@ export function CalibrateView({ state, onRefresh }: Props) {
           const j = await api.getJob(job_id)
           setJobPct(Math.round((j.progress || 0) * 100))
           setJobMsg(j.message)
+          if (typeof j.elapsed_s === 'number') setJobElapsed(j.elapsed_s)
           if (j.status === 'done' || j.status === 'error') {
             window.clearInterval(poll)
             setJobPct(null)
@@ -273,10 +280,71 @@ export function CalibrateView({ state, onRefresh }: Props) {
           window.clearInterval(poll)
           setJobPct(null)
         }
-      }, 350)
+      }, 250)
     } catch (e: any) {
       setJobPct(null)
       setJobMsg(e.message || 'Design failed')
+    }
+  }
+
+  const runVerify = async () => {
+    const mic: MicSource | null =
+      activeMic || (browserMicSupported() ? { kind: 'browser', id: selBrowserMic } : null)
+    if (!mic) {
+      setVerMsg('Select a microphone in Measurements (or open over HTTPS for Browser Mic).')
+      return
+    }
+    setVerPct(0)
+    setVerMsg('Starting verification sweep...')
+    try {
+      const outcome = await runVerifyWithMic(
+        mic,
+        {
+          duration: 3,
+          calFile: selCal,
+          target,
+          nSpeakers: mSetup?.speakers?.length || 8,
+        },
+        (pct, msg) => {
+          setVerPct(pct)
+          setVerMsg(msg)
+        }
+      )
+      setVerResult(outcome)
+      setVerMsg(
+        outcome.dev_target != null
+          ? `Verified: ${outcome.dev_target.toFixed(2)} dB RMS from target` +
+              (outcome.dev_sum != null ? ` · Sum ${outcome.dev_sum.toFixed(2)} dB` : '')
+          : 'Verification complete'
+      )
+    } catch (e: any) {
+      setVerMsg(`Verify failed: ${e?.message || e}`)
+    } finally {
+      setVerPct(null)
+    }
+  }
+
+  const runRefine = async () => {
+    setRefining(true)
+    setVerMsg('Refining filters from measured residual...')
+    try {
+      const res = await api.refineFromVerify({
+        save_name: profileName.trim() || undefined,
+        target,
+      })
+      if (!res.ok) throw new Error(res.error || 'Refine failed')
+      if (res.before_after) setDesignBA(res.before_after)
+      setVerMsg(
+        `Refined (pass ${res.refine_passes || 1})` +
+          (res.saved ? ` · saved '${res.saved}'` : '') +
+          (res.pushed ? ' & reloaded on engine' : '') +
+          ' — run Verify again to confirm.'
+      )
+      await onRefresh(true)
+    } catch (e: any) {
+      setVerMsg(`Refine failed: ${e?.message || e}`)
+    } finally {
+      setRefining(false)
     }
   }
 
@@ -466,11 +534,27 @@ export function CalibrateView({ state, onRefresh }: Props) {
               className="w-full rounded-md bg-[#D4A359] hover:bg-[#E6BC78] disabled:bg-[#1A1C21] disabled:text-[#585C64] text-[#0C0D0F] font-semibold py-2.5 text-xs uppercase tracking-wider transition cursor-pointer"
             >
               {jobPct !== null
-                ? `${jobMsg} (${jobPct}%)`
+                ? `Computing (${jobPct}%)`
                 : profileName.trim()
                 ? 'Design & Save Profile'
                 : 'Preview Correction'}
             </button>
+            {jobPct !== null && (
+              <div className="space-y-1.5">
+                <div className="h-1.5 w-full rounded-full bg-[#16181D] overflow-hidden border border-[#24272D]">
+                  <div
+                    className="h-full bg-[#D4A359] transition-all duration-200"
+                    style={{ width: `${Math.max(4, Math.min(100, jobPct))}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between font-mono-tech text-[10px] text-[#E6BC78]">
+                  <span className="truncate">{jobMsg}</span>
+                  <span className="shrink-0 ml-2 text-[#8C8F96]">
+                    {jobPct}%{jobElapsed != null ? ` · ${jobElapsed.toFixed(1)}s` : ''}
+                  </span>
+                </div>
+              </div>
+            )}
             {jobMsg && jobPct === null && (
               <div className="font-mono-tech text-[11px] text-[#E6BC78]">{jobMsg}</div>
             )}
@@ -479,7 +563,7 @@ export function CalibrateView({ state, onRefresh }: Props) {
           <div className="lg:col-span-7 rounded-lg studio-panel p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7C8089]">
-                Predicted Room Response (Before / After / Target)
+                Predicted &amp; Verified Room Response
               </div>
               <span className="font-mono-tech text-[10px] text-[#D4A359]">
                 Target: {target}
@@ -488,17 +572,17 @@ export function CalibrateView({ state, onRefresh }: Props) {
             <FreqChart
               height={340}
               emptyText="Select a target curve or run Preview Correction"
-              series={
-                designBA
+              series={(() => {
+                const s: PlotSeries[] = designBA
                   ? [
                       { label: 'Before', f: designBA.f, db: designBA.before, color: '#E06C65', width: 1.5 },
-                      { label: 'After', f: designBA.f, db: designBA.after, color: '#7AA2D4', width: 2.1 },
+                      { label: 'Predicted', f: designBA.f, db: designBA.after, color: '#7AA2D4', width: 2.0 },
                       {
                         label: `Target (${target})`,
                         f: targetCurve?.f || designBA.f,
                         db: targetCurve?.db || designBA.target,
                         color: '#D4A359',
-                        width: 1.5,
+                        width: 1.4,
                         dashed: true,
                       },
                     ]
@@ -514,8 +598,95 @@ export function CalibrateView({ state, onRefresh }: Props) {
                       },
                     ]
                   : []
-              }
+                if (verResult?.curve?.achieved) {
+                  s.push({
+                    label: 'Verified (Measured)',
+                    f: verResult.curve.f,
+                    db: verResult.curve.achieved,
+                    color: '#4ADE80',
+                    width: 2.2,
+                  })
+                }
+                if (verResult?.curve?.sum) {
+                  s.push({
+                    label: 'Acoustic Sum',
+                    f: verResult.curve.f,
+                    db: verResult.curve.sum,
+                    color: '#A78BFA',
+                    width: 1.6,
+                    dashed: true,
+                  })
+                }
+                return s
+              })()}
             />
+
+            {/* Closed-loop Verify & Refine bar */}
+            <div className="border-t border-[#1E2025] pt-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7C8089]">
+                    Closed-Loop Validation (Re-Measure Active Correction)
+                  </div>
+                  <div className="text-[11px] text-[#8C8F96]">
+                    Sweeps each speaker + full acoustic sum through the running profile, then optionally refines the residual.
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={runVerify}
+                    disabled={verPct !== null || refining || jobPct !== null}
+                    className="px-3 py-1.5 rounded-md border border-[#4ADE80]/50 bg-[#4ADE80]/10 hover:bg-[#4ADE80]/20 disabled:opacity-40 text-[#4ADE80] text-[11px] font-semibold uppercase tracking-wider cursor-pointer"
+                  >
+                    {verPct !== null ? `Verifying (${verPct}%)` : 'Verify Correction'}
+                  </button>
+                  {verResult?.can_refine && (
+                    <button
+                      onClick={runRefine}
+                      disabled={refining || verPct !== null}
+                      className="px-3 py-1.5 rounded-md bg-[#D4A359] hover:bg-[#E6BC78] disabled:opacity-40 text-[#0C0D0F] text-[11px] font-semibold uppercase tracking-wider cursor-pointer"
+                    >
+                      {refining ? 'Refining...' : 'Refine from Verification'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {verPct !== null && (
+                <div className="h-1.5 w-full rounded-full bg-[#16181D] overflow-hidden border border-[#24272D]">
+                  <div
+                    className="h-full bg-[#4ADE80] transition-all duration-200"
+                    style={{ width: `${Math.max(4, Math.min(100, verPct))}%` }}
+                  />
+                </div>
+              )}
+
+              {(verMsg || verResult) && (
+                <div className="flex flex-wrap items-center gap-2 font-mono-tech text-[11px]">
+                  {verResult?.dev_target != null && (
+                    <span className="px-2 py-0.5 rounded border border-[#4ADE80]/40 bg-[#4ADE80]/10 text-[#ECEAE4]">
+                      Target RMS: {verResult.dev_target.toFixed(2)} dB
+                    </span>
+                  )}
+                  {verResult?.residual != null && (
+                    <span className="px-2 py-0.5 rounded border border-[#7AA2D4]/40 bg-[#7AA2D4]/10 text-[#ECEAE4]">
+                      Model residual: {verResult.residual.toFixed(2)} dB
+                    </span>
+                  )}
+                  {verResult?.dev_sum != null && (
+                    <span className="px-2 py-0.5 rounded border border-[#A78BFA]/40 bg-[#A78BFA]/10 text-[#ECEAE4]">
+                      Sum RMS: {verResult.dev_sum.toFixed(2)} dB
+                    </span>
+                  )}
+                  {verResult?.verdict && (
+                    <span className="px-2 py-0.5 rounded border border-[#D4A359]/40 bg-[#D4A359]/10 text-[#E6BC78] uppercase text-[10px]">
+                      {verResult.verdict}
+                    </span>
+                  )}
+                  {verMsg && <span className="text-[#8C8F96]">{verMsg}</span>}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

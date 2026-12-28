@@ -152,10 +152,25 @@ def _solve(A: np.ndarray, b: np.ndarray, ridge: float) -> np.ndarray:
     scale = np.linalg.norm(A, axis=0)
     scale[scale == 0] = 1.0
     An = A / scale
+    n = An.shape[1]
     if ridge > 0:
-        lam = ridge * np.linalg.norm(An, 2) ** 2
-        An = np.vstack([An, np.sqrt(lam) * np.eye(An.shape[1])])
-        b = np.concatenate([b, np.zeros(An.shape[1])])
+        # Normal equations (An^T An + lam I) x = An^T b: exact Tikhonov solution in
+        # O(m*n^2 + n^3/3) via BLAS dsyrk + Cholesky instead of two O(m*n^2) SVDs.
+        G = An.T @ An
+        # Largest eigenvalue of G equals ||An||_2^2.
+        max_eig = float(np.linalg.eigvalsh(G)[-1])
+        lam = float(ridge) * max(max_eig, 0.0)
+        G_reg = G.copy()
+        G_reg.flat[:: n + 1] += lam
+        rhs = An.T @ b
+        try:
+            from scipy.linalg import cho_factor, cho_solve
+            x = cho_solve(cho_factor(G_reg, overwrite_a=True, check_finite=False),
+                          rhs, check_finite=False)
+            return x / scale
+        except Exception:
+            An = np.vstack([An, np.sqrt(lam) * np.eye(n)])
+            b = np.concatenate([b, np.zeros(n)])
     return np.linalg.lstsq(An, b, rcond=1e-14)[0] / scale
 
 
@@ -588,6 +603,12 @@ def fit_weights_capped(Phi: np.ndarray, target: np.ndarray, weight=None, *,
     f_arr = None if freqs is None else np.asarray(freqs, dtype=float)
     B_tilt = (_tilt_matrix(f_arr) if (tilt_weight > 0.0 and f_arr is not None
                                       and f_arr.size >= 64) else None)
+    if B_tilt is not None:
+        tw = float(tilt_weight) * np.sqrt(target.size / B_tilt.shape[0])
+        Bt_Phi = (B_tilt @ Phi) * tw
+        Bt_tgt = (B_tilt @ target) * tw
+    else:
+        Bt_Phi = Bt_tgt = None
     pw_scale = float(np.sqrt(max(peak_weight, 1.0)))
     coef = None
     for it in range(max(1, n_irls)):
@@ -601,12 +622,7 @@ def fit_weights_capped(Phi: np.ndarray, target: np.ndarray, weight=None, *,
         Pw = Phi * wt[:, None]
         A = [Pw.real, Pw.imag]
         b = [(target * wt).real, (target * wt).imag]
-        if B_tilt is not None:
-            # Scale the 16 coarse rows relative to the fine grid so tilt_weight is
-            # independent of grid size.
-            tw = float(tilt_weight) * np.sqrt(target.size / B_tilt.shape[0])
-            Bt_Phi = (B_tilt @ Phi) * tw
-            Bt_tgt = (B_tilt @ target) * tw
+        if Bt_Phi is not None:
             A += [Bt_Phi.real, Bt_Phi.imag]
             b += [Bt_tgt.real, Bt_tgt.imag]
         if cap is not None and H is not None:
