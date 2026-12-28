@@ -598,31 +598,9 @@ class AppBridge:
             "findings": findings,
         }
 
-    @staticmethod
-    def _build_before_after(corrs: dict, tgt_fn, role_by_ch: dict) -> dict | None:
-        grid = np.geomspace(20.0, 20000.0, 220)
-        before_mags, after_mags = [], []
-        plot_chans = [ch for ch in corrs if role_by_ch.get(ch) != "sub"] or list(corrs)
-        for ch in plot_chans:
-            c = corrs[ch]
-            if getattr(c, "freqs", None) is not None:
-                if getattr(c, "measured_db", None) is not None:
-                    before_mags.append(np.interp(grid, c.freqs, c.measured_db))
-                if getattr(c, "predicted_db", None) is not None:
-                    after_mags.append(np.interp(grid, c.freqs, c.predicted_db))
-        tgt_db = np.asarray(tgt_fn(grid), float)
-        if not (before_mags and after_mags):
-            return None
-        b_avg = smooth_erb(grid, np.mean(before_mags, axis=0), "db")
-        a_avg = smooth_erb(grid, np.mean(after_mags, axis=0), "db")
-        return {
-            "f": [round(float(x), 1) for x in grid],
-            "before": [round(float(x), 2) for x in b_avg],
-            "after": [round(float(x), 2) for x in a_avg],
-            "target": [round(float(x), 2) for x in tgt_db],
-        }
-
     def start_design_job(self, body: dict) -> dict:
+        from . import pipeline as _pipe
+
         job_id = uuid.uuid4().hex[:10]
         job = {"id": job_id, "status": "running", "progress": 0.0, "message": "Loading measurement...", "result": None, "error": ""}
         self._jobs[job_id] = job
@@ -647,27 +625,7 @@ class AppBridge:
 
                 _tick(0.05, "load", f"Loading measurement '{meas_name}'...")
                 positions, groups, arrivals, fs, cal_path, _lat = _store.load_measurement(meas_name)
-                tgt_fn = _targets.target_fn(tgt_name) if tgt_name in _targets.TARGETS else default_target
 
-                # 1. Load microphone calibration if saved with the measurement
-                cal = None
-                if cal_path and os.path.isfile(cal_path):
-                    try:
-                        from .measure import load_calibration
-                        cal = load_calibration(cal_path)
-                    except Exception:
-                        cal = None
-
-                # Map group index -> logical channel id and gather per-channel IR lists
-                ch_to_irs: dict[int, list] = {}
-                for gi, g in enumerate(groups):
-                    ch = int(g[0]) if isinstance(g, (list, tuple)) and g else int(gi)
-                    irs = [pos[gi] for pos in positions if gi in pos and pos[gi] is not None]
-                    if irs:
-                        ch_to_irs[ch] = irs
-                chans = sorted(ch_to_irs)
-
-                # Identify speaker roles/names from current routing if available
                 rt_cfg = None
                 try:
                     rt_cfg = self.rt().get_config()
@@ -677,124 +635,29 @@ class AppBridge:
                     rt_cfg = None
                 role_by_ch = {int(s.out): str(s.role) for s in rt_cfg.strips} if rt_cfg else {}
                 name_by_ch = {int(s.out): str(s.name).upper() for s in rt_cfg.strips} if rt_cfg else {}
+                xo_by_ch = {
+                    int(s.out): float(s.lowpass.freq or 80.0)
+                    for s in (rt_cfg.strips if rt_cfg else [])
+                    if s.lowpass is not None
+                }
 
-                # 2. Common-pole modal decay control (CAP biquads)
-                cap_by_ch: dict[int, list] = {}
-                mask_by_ch: dict[int, Any] = {}
-                cap_sos_by_ch: dict[int, Any] = {}
-                mode_freqs = None
-                t60_hint = 0.45
-                try:
-                    from .modal import cap_no_boost_mask, cap_sections, cap_sos, estimate_common_poles
-                    _tick(0.10, "cap", "Analysing room modes (CAP)...")
-                    modes = estimate_common_poles(ch_to_irs, fs)
-                    if modes:
-                        mode_freqs = [m.f_hz for m in modes]
-                        t60_hint = max(float(np.median([m.t60_s for m in modes])), 0.15)
-                        for ch in chans:
-                            secs = cap_sections(modes, ch, fs)
-                            if secs:
-                                cap_by_ch[ch] = secs
-                                cap_sos_by_ch[ch] = cap_sos(secs)
-                                mask_by_ch[ch] = cap_no_boost_mask(secs, fs, 1 << 16)
-                except Exception:
-                    cap_by_ch, mask_by_ch, cap_sos_by_ch = {}, {}, {}
-
-                # 3. Per-channel design in parallel across CPU cores (LAPACK releases the GIL)
-                from concurrent.futures import ThreadPoolExecutor, as_completed
-                corrs = {}
-                n_ch = len(chans)
-                _tick(0.15, "channels", f"Designing {n_ch} channels in parallel...")
-
-                def _design_one(ch: int):
-                    irs = ch_to_irs[ch]
-                    sos = cap_sos_by_ch.get(ch)
-                    mask = mask_by_ch.get(ch)
-                    if realization in ("parallel", "parallel-phase"):
-                        from .parallel import design_channel_parallel
-                        return ch, design_channel_parallel(
-                            irs, fs, target_fn=tgt_fn, taps=16384, cal=cal,
-                            max_boost_db=max_boost, protect_f=35.0,
-                            mode_freqs=mode_freqs, t60_hint=t60_hint,
-                            prefilter_sos=sos,
-                            no_boost_mask=mask,
-                            strength=strength,
-                        )
-                    return ch, design_channel(
-                        irs, fs, taps=16384, cal=cal, target_fn=tgt_fn,
-                        max_boost_db=max_boost, strength=strength,
-                        prefilter_sos=sos,
-                        no_boost_mask=mask,
-                    )
-
-                workers = min(max(1, os.cpu_count() or 4), max(1, n_ch), 4)
-                done_ch = 0
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    futs = [pool.submit(_design_one, ch) for ch in chans]
-                    for fut in as_completed(futs):
-                        ch, c = fut.result()
-                        corrs[ch] = c
-                        done_ch += 1
-                        lbl = name_by_ch.get(ch) or f"Ch {ch + 1}"
-                        _tick(
-                            0.15 + 0.65 * (done_ch / max(1, n_ch)),
-                            "channels",
-                            f"Designed {lbl} ({done_ch}/{n_ch})...",
-                        )
-                corrs = {ch: corrs[ch] for ch in sorted(corrs)}
-
-                # 4. Multichannel coherence: symmetric pairs, L-C-R matching, ITD & XO all-pass
-                _tick(0.84, "coherence", "Matching pairs, L-C-R & crossover phase...")
-                from .export import inter_channel_align
-                try:
-                    from .design import (
-                        align_crossover_phase, align_interaural_phase,
-                        match_channel_group, match_channel_pair,
-                    )
-                    if {0, 1} <= set(corrs):
-                        corrs = match_channel_pair(
-                            corrs, left=0, right=1, max_boost_db=max_boost,
-                            no_boost_mask=mask_by_ch or None,
-                        )
-                        c_ch = next(
-                            (ch for ch in corrs if ch not in (0, 1)
-                             and role_by_ch.get(ch) != "sub"
-                             and name_by_ch.get(ch) in ("C", "FC", "CENTER", "CENTRE")),
-                            None,
-                        )
-                        if c_ch is not None:
-                            corrs = match_channel_group(
-                                corrs, (0, 1, c_ch), f_lo=80.0, max_boost_db=max_boost,
-                                no_boost_mask=mask_by_ch or None,
-                            )
-                        for pair_names in (("RL", "RR"), ("SL", "SR")):
-                            l_ch = next((ch for ch in corrs if name_by_ch.get(ch) == pair_names[0]), None)
-                            r_ch = next((ch for ch in corrs if name_by_ch.get(ch) == pair_names[1]), None)
-                            if l_ch is not None and r_ch is not None:
-                                corrs = match_channel_pair(
-                                    corrs, left=l_ch, right=r_ch, max_boost_db=max_boost,
-                                    no_boost_mask=mask_by_ch or None,
-                                )
-                        corrs = align_interaural_phase(corrs, left=0, right=1, max_latency_ms=2.0)
-                    sub_ch = next((ch for ch in corrs if role_by_ch.get(ch) == "sub"), None)
-                    if sub_ch is not None and {0, 1} <= set(ch_to_irs):
-                        _, dlys0 = inter_channel_align(corrs, fs, arrivals or None)
-                        xo_hz = 80.0
-                        if rt_cfg is not None:
-                            st_sub = rt_cfg.strip(sub_ch)
-                            if st_sub and st_sub.lowpass:
-                                xo_hz = float(st_sub.lowpass.freq or 80.0)
-                        corrs = align_crossover_phase(
-                            corrs, main_channels=(0, 1), sub_channel=sub_ch,
-                            irs_by_ch=ch_to_irs, fs=fs, crossover_hz=xo_hz,
-                            delays_ms=dlys0, max_latency_ms=2.0,
-                        )
-                except Exception:
-                    pass
-
-                # 5. Inter-channel level trims & arrival delays
-                _gains, delays = inter_channel_align(corrs, fs, arrivals or None)
-                ba = self._build_before_after(corrs, tgt_fn, role_by_ch)
+                out = _pipe.design_profile(
+                    positions, groups, arrivals, fs,
+                    cal_path=cal_path or "",
+                    target_name=tgt_name,
+                    strength=strength,
+                    max_boost_db=max_boost,
+                    realization=realization,
+                    role_by_ch=role_by_ch,
+                    name_by_ch=name_by_ch,
+                    crossover_hz_by_ch=xo_by_ch,
+                    on_progress=_tick,
+                )
+                corrs = out["corrs"]
+                delays = out["delays"]
+                cap_by_ch = out["cap_by_ch"]
+                mask_by_ch = out["mask_by_ch"]
+                ba = out["before_after"]
 
                 from .gui_data import _code_stamp
                 meta_out = {
@@ -1361,9 +1224,8 @@ class AppBridge:
         }
 
     def browser_level_upload(self, body: dict) -> dict:
-        """Analyse browser-recorded pink-noise bursts, step up if weak, and apply trims."""
-        from . import pinknoise as _pn
-        from .runtime import find_burst_train
+        """Analyse browser-recorded pink-noise bursts via `pipeline.analyze_level_recording`."""
+        from . import pinknoise as _pn, pipeline as _pipe
 
         sess = self._browser_lvl
         self._browser_lvl = None
@@ -1371,86 +1233,52 @@ class AppBridge:
             return {"ok": False, "error": "No active browser level-check session."}
         rt = self.rt()
         released = False
+
         def _release_once() -> None:
             nonlocal released
             if not released:
                 released = True
                 self._pi_release(bool(sess.get("prepared")), bool(sess.get("on_pi")))
+
         try:
             sess["thread"].join(timeout=20.0)
             r = sess["play_res"].get("r") or {}
             if r.get("error"):
                 return {"ok": False, "error": f"Pink-noise playback failed: {r['error']}"}
-            slots = {int(k): v for k, v in (r.get("slots") or {}).items()}
-            bands = {int(k): tuple(v) for k, v in (r.get("bands") or {}).items()}
+            slots = {int(k): (int(v[0]), int(v[1])) for k, v in (r.get("slots") or {}).items()}
+            bands = {int(k): (float(v[0]), float(v[1])) for k, v in (r.get("bands") or {}).items()}
             if not slots:
                 return {"ok": False, "error": "Engine did not report level-check burst slots."}
 
             fs = int(sess["fs"])
             dbfs = float(sess.get("dbfs", _pn.START_DBFS))
             rec = self._decode_browser_pcm(body, fs)
-            peak = float(np.max(np.abs(rec))) if len(rec) else 0.0
-            if peak < 1e-4:
-                return {"ok": False, "error": (
-                    f"Browser microphone heard nothing (peak {20 * np.log10(max(peak, 1e-12)):.0f} dBFS)."
-                )}
-
-            outs = sess["outs"]
             cfg = sess["cfg"]
             roles = {int(st.out): getattr(st, "role", "main") for st in cfg.strips}
             names = {int(st.out): st.name for st in cfg.strips}
-            burst_n = int(float(r.get("burst_s", sess["seconds"])) * fs)
-            gap_n = int(float(sess["gap"]) * fs)
-            off = find_burst_train(rec, fs, [slots[c][0] for c in outs if c in slots], burst_n)
 
-            sig_levels: dict[int, float] = {}
-            snrs: dict[int, float] = {}
-            weak: list[int] = []
-            for ch in outs:
-                if ch not in slots:
-                    continue
-                a, b = off + int(slots[ch][0]), off + int(slots[ch][1])
-                band = bands.get(ch, _pn.band_for(roles.get(ch, "main")))
-                f0 = max(0, a - gap_n // 2)
-                lv = float(_pn.band_level_db(rec[a:b], fs, band))
-                fl = float(_pn.band_level_db(rec[f0:a], fs, band))
-                snr = lv - fl
-                snrs[ch] = snr
-                sig_levels[ch] = float(_pn.signal_level_db(lv, fl))
-                if snr < _pn.MIN_SNR_DB:
-                    weak.append(ch)
-
-            # SNR ladder: if any speaker is still below MIN_SNR_DB and we have headroom, step up +6 dB
-            if weak and dbfs < float(_pn.MAX_DBFS):
-                next_dbfs = min(float(_pn.MAX_DBFS), dbfs + 6.0)
+            analyzed = _pipe.analyze_level_recording(
+                rec, fs, list(sess["outs"]), slots,
+                seconds=float(r.get("burst_s", sess["seconds"])),
+                gap=float(sess["gap"]),
+                dbfs=dbfs, roles=roles, bands=bands, names=names,
+            )
+            if analyzed.get("retry_dbfs") is not None:
                 return {
                     "ok": True,
-                    "retry_dbfs": next_dbfs,
-                    "weak": [names.get(c, f"Ch {c + 1}") for c in weak],
+                    "retry_dbfs": analyzed["retry_dbfs"],
+                    "weak": analyzed.get("weak") or [],
                 }
 
-            trims = _pn.trims_to_match(sig_levels, roles=roles)
             # Release measurement hold before persisting trims so put_config hot-swaps cleanly
             _release_once()
-            apply_err = self._apply_level_trims(rt, cfg, trims)
+            apply_err = self._apply_level_trims(rt, cfg, analyzed["trims"])
             exc_dbfs = self._sweep_level_for_probe(dbfs)
             if exc_dbfs is not None:
                 self._capture["excitation_dbfs"] = exc_dbfs
-
-            channels = []
-            for ch in outs:
-                if ch not in sig_levels:
-                    continue
-                channels.append({
-                    "out": ch,
-                    "name": names.get(ch, f"Ch {ch + 1}"),
-                    "level_db": round(sig_levels[ch], 1),
-                    "snr_db": round(snrs.get(ch, 0.0), 1),
-                    "trim_db": round(float(trims.get(ch, 0.0)), 1),
-                })
             return {
                 "ok": True,
-                "channels": channels,
+                "channels": analyzed["channels"],
                 "excitation_dbfs": exc_dbfs,
                 "applied": not bool(apply_err),
                 "apply_error": apply_err,
@@ -1537,9 +1365,8 @@ class AppBridge:
         }
 
     def browser_capture_upload(self, body: dict) -> dict:
-        """Receive raw float32 PCM from the browser mic, deconvolve, and append a seat position."""
-        from . import layouts as _lay
-        from .sweep import correct_clock_drift, deconvolve, extract_scheduled
+        """Receive raw float32 PCM from the browser mic, deconvolve via `pipeline`, and append a seat."""
+        from . import layouts as _lay, pipeline as _pipe
 
         sess = self._browser_cap
         self._browser_cap = None
@@ -1551,35 +1378,10 @@ class AppBridge:
                 return {"ok": False, "error": f"Sweep playback failed: {sess['play_err']['e']}"}
             fs = int(sess["fs"])
             rec = self._decode_browser_pcm(body, fs)
-
-            peak = float(np.max(np.abs(rec))) if len(rec) else 0.0
-            if peak < 1e-3:
-                return {"ok": False, "error": (
-                    f"Browser microphone heard nothing (peak {20 * np.log10(max(peak, 1e-12)):.0f} dBFS). "
-                    "Check your browser mic selection and speaker volume."
-                )}
-
-            sweep = sess["sweep"]
-            sched = sess["sched"]
-            pad_s = 3.0
-            y = np.abs(deconvolve(rec, sweep))
-            nominal0 = sched.starts[0] + sweep.ref_index
-            win = min(len(y), nominal0 + int((pad_s * 2 + 1.0) * fs))
-            found0 = int(np.argmax(y[:win]))
-            shift = found0 - nominal0
-            if shift > 0:
-                rec = rec[shift:]
-            elif shift < 0:
-                rec = np.concatenate([np.zeros(-shift), rec])
-
-            rec, _ppm = correct_clock_drift(rec, sched, sweep)
-            length = int(sess["params"].ir_seconds * fs)
-            pre = int(5.0e-3 * fs)
-            irs, raw_arrivals = extract_scheduled(
-                rec, sched, sweep, length=length, pre=pre, return_arrivals=True,
+            irs, arrivals = _pipe.analyze_sweep_recording(
+                rec, sess["sweep"], sess["sched"], fs,
+                ir_seconds=float(sess["params"].ir_seconds), return_arrivals=True,
             )
-            arrivals = {gi: raw_arrivals[gi] - sched.starts[gi] for gi in raw_arrivals}
-
             self._capture["positions"].append(irs)
             self._capture["groups"] = sess["groups"]
             self._capture["fs"] = fs
@@ -1599,106 +1401,42 @@ class AppBridge:
 
     def _score_verify(self, irs: dict, groups: list, fs: int, cal_path: str,
                       tgt_name: str, role_by_ch: dict) -> dict:
-        """Score a corrected re-measurement against the target and last design's prediction."""
-        from .analyze import reference_level, smooth_variable_octave
-        from .design import spatial_stats
-        from .tune import CONVERGED_DB, REGRESSED_DB, deviation_db
+        """Score a corrected re-measurement via `pipeline.score_verification` and update session state."""
+        from . import pipeline as _pipe
 
-        tgt_fn = _targets.target_fn(tgt_name) if tgt_name in _targets.TARGETS else default_target
-        cal = None
-        if cal_path and os.path.isfile(cal_path):
-            try:
-                from .measure import load_calibration
-                cal = load_calibration(cal_path)
-            except Exception:
-                cal = None
-
-        nfft = 1 << 16
-        grid = np.geomspace(20.0, 20000.0, 220)
-        achieved_by_ch: dict[int, tuple[np.ndarray, np.ndarray]] = {}
-        devs, resid = [], []
-        sum_curve = None
-        sum_dev = None
         last = self._last_design or {}
-        corrs = last.get("corrs") or {}
-
-        for gi, ir in irs.items():
-            if gi >= len(groups) or ir is None:
-                continue
-            g = groups[gi]
-            is_sum = len(g) > 1
-            f, db, _ = spatial_stats([ir], fs, nfft)
-            if cal is not None:
-                db = cal.correct_magnitude_db(f, db)
-            db = db - reference_level(f, db)
-            m = f > 0
-            fm = f[m]
-            db_s = smooth_variable_octave(fm, db[m], frac_lo=12.0, frac_hi=3.0, f_hi=2000.0, domain="db")
-            if is_sum:
-                sum_dev = round(float(deviation_db(fm, db_s, tgt_fn)), 2)
-                sum_curve = smooth_erb(grid, np.interp(grid, fm, db_s), "db")
-                continue
-            ch = int(g[0])
-            achieved_by_ch[ch] = (fm, db_s)
-            if role_by_ch.get(ch) != "sub":
-                devs.append(deviation_db(fm, db_s, tgt_fn))
-            if ch in corrs and getattr(corrs[ch], "predicted_db", None) is not None:
-                cf = np.asarray(corrs[ch].freqs, float)
-                pred = np.interp(fm, cf, np.asarray(corrs[ch].predicted_db, float))
-                r = smooth_erb(fm, db_s - pred, "db")
-                mid = (fm >= 200) & (fm <= 2000)
-                if mid.any():
-                    r = r - np.median(r[mid])
-                mb = (fm >= 40) & (fm <= 16000)
-                if mb.any():
-                    resid.append(float(np.sqrt(np.mean(r[mb] ** 2))))
-
-        dev_target = round(float(np.mean(devs)), 2) if devs else None
-        residual = round(float(np.mean(resid)), 2) if resid else None
-
-        plot_chans = [ch for ch in achieved_by_ch if role_by_ch.get(ch) != "sub"] or list(achieved_by_ch)
-        ach_avg = None
-        if plot_chans:
-            stacked = [np.interp(grid, achieved_by_ch[ch][0], achieved_by_ch[ch][1]) for ch in plot_chans]
-            ach_avg = smooth_erb(grid, np.mean(stacked, axis=0), "db")
-
-        verdict = "verified"
+        scored = _pipe.score_verification(
+            irs, groups, fs,
+            cal_path=cal_path,
+            target_name=tgt_name,
+            role_by_ch=role_by_ch,
+            predicted_corrs=last.get("corrs"),
+            prev_best_dev=last.get("best_dev_target"),
+        )
+        dev_target = scored["dev_target"]
         prev_best = last.get("best_dev_target")
-        if dev_target is not None and prev_best is not None:
-            delta = prev_best - dev_target
-            if delta >= CONVERGED_DB:
-                verdict = "improved"
-            elif delta < -REGRESSED_DB:
-                verdict = "regressed"
-            else:
-                verdict = "converged"
         if dev_target is not None and (prev_best is None or dev_target < prev_best) and self._last_design is not None:
             self._last_design["best_dev_target"] = dev_target
 
-        curve = {
-            "f": [round(float(x), 1) for x in grid],
-            "achieved": [round(float(x), 2) for x in ach_avg] if ach_avg is not None else None,
-            "sum": [round(float(x), 2) for x in sum_curve] if sum_curve is not None else None,
-        }
         self._last_verify = {
-            "achieved": achieved_by_ch,
+            "achieved": scored["achieved"],
             "dev_target": dev_target,
-            "dev_sum": sum_dev,
-            "residual": residual,
-            "verdict": verdict,
-            "curve": curve,
+            "dev_sum": scored["dev_sum"],
+            "residual": scored["residual"],
+            "verdict": scored["verdict"],
+            "curve": scored["curve"],
             "target": tgt_name,
             "fs": fs,
         }
         return {
             "ok": True,
             "dev_target": dev_target,
-            "dev_sum": sum_dev,
-            "residual": residual,
-            "verdict": verdict,
-            "can_refine": bool(self._last_design and achieved_by_ch),
+            "dev_sum": scored["dev_sum"],
+            "residual": scored["residual"],
+            "verdict": scored["verdict"],
+            "can_refine": bool(self._last_design and scored["achieved"]),
             "refine_passes": int((self._last_design or {}).get("refine_passes", 0)),
-            "curve": curve,
+            "curve": scored["curve"],
         }
 
     def start_verify_job(self, body: dict) -> dict:
@@ -1871,8 +1609,8 @@ class AppBridge:
         }
 
     def browser_verify_upload(self, body: dict) -> dict:
-        """Deconvolve and score a browser-recorded corrected verification sweep."""
-        from .sweep import correct_clock_drift, deconvolve, extract_scheduled
+        """Deconvolve via `pipeline.analyze_sweep_recording` and score a verification sweep."""
+        from . import pipeline as _pipe
 
         sess = self._browser_ver
         self._browser_ver = None
@@ -1884,25 +1622,10 @@ class AppBridge:
                 return {"ok": False, "error": f"Verification sweep failed: {sess['play_err']['e']}"}
             fs = int(sess["fs"])
             rec = self._decode_browser_pcm(body, fs)
-            peak = float(np.max(np.abs(rec))) if len(rec) else 0.0
-            if peak < 1e-3:
-                return {"ok": False, "error": "Browser microphone heard nothing during verification."}
-            sweep = sess["sweep"]
-            sched = sess["sched"]
-            pad_s = 3.0
-            y = np.abs(deconvolve(rec, sweep))
-            nominal0 = sched.starts[0] + sweep.ref_index
-            win = min(len(y), nominal0 + int((pad_s * 2 + 1.0) * fs))
-            found0 = int(np.argmax(y[:win]))
-            shift = found0 - nominal0
-            if shift > 0:
-                rec = rec[shift:]
-            elif shift < 0:
-                rec = np.concatenate([np.zeros(-shift), rec])
-            rec, _ppm = correct_clock_drift(rec, sched, sweep)
-            length = int(sess["params"].ir_seconds * fs)
-            pre = int(5.0e-3 * fs)
-            irs = extract_scheduled(rec, sched, sweep, length=length, pre=pre, return_arrivals=False)
+            irs, _ = _pipe.analyze_sweep_recording(
+                rec, sess["sweep"], sess["sched"], fs,
+                ir_seconds=float(sess["params"].ir_seconds), return_arrivals=False,
+            )
             role_by_ch = {int(s.out): str(s.role) for s in sess["cfg"].strips}
             return self._score_verify(irs, sess["groups"], fs, sess["cal_path"], sess["tgt_name"], role_by_ch)
         except Exception as e:
@@ -1911,9 +1634,8 @@ class AppBridge:
             self._pi_release(bool(sess.get("prepared")), bool(sess.get("on_pi_direct")))
 
     def refine_from_verify(self, body: dict) -> dict:
-        """Fold the measured verification residual back into the last designed profile (damped)."""
-        from .design import refine_from_measured
-        from .tune import DAMPING
+        """Fold the measured verification residual back into the last designed profile via `pipeline`."""
+        from . import pipeline as _pipe
 
         last = self._last_design
         ver = self._last_verify
@@ -1921,20 +1643,18 @@ class AppBridge:
             return {"ok": False, "error": "Generate a profile and run Verify first before refining."}
 
         tgt_name = str(body.get("target") or last.get("tgt_name") or "Vocal clarity")
-        tgt_fn = _targets.target_fn(tgt_name) if tgt_name in _targets.TARGETS else default_target
-        refined = refine_from_measured(
+        refined, ba = _pipe.refine_profile(
             last["corrs"],
             ver["achieved"],
-            tgt_fn,
-            max_trim_db=3.0,
+            target_name=tgt_name,
             max_boost_db=float(last.get("max_boost", 6.0)),
             no_boost_mask=last.get("mask_by_ch") or None,
-            damping=float(body.get("damping", DAMPING)),
-            seat_weighted=int(last.get("n_positions", 1)) > 1,
+            damping=float(body["damping"]) if "damping" in body and body["damping"] is not None else None,
+            n_positions=int(last.get("n_positions", 1)),
+            role_by_ch=last.get("role_by_ch") or {},
         )
         last["corrs"] = refined
         last["refine_passes"] = int(last.get("refine_passes", 0)) + 1
-        ba = self._build_before_after(refined, tgt_fn, last.get("role_by_ch") or {})
         meta_out = dict(last["meta"])
         meta_out["ba"] = ba
         meta_out["refine_passes"] = last["refine_passes"]

@@ -17,8 +17,8 @@ Two rules that go with it:
 
 ## Do not read these whole
 
-* `web_app.py` -- 2218 lines
 * `gui_workers.py` -- 2204 lines
+* `web_app.py` -- 1938 lines
 * `remote.py` -- 1468 lines
 * `design.py` -- 1403 lines
 * `gui_feat_routing.py` -- 1289 lines
@@ -368,6 +368,12 @@ Band-limited pink noise, and matching speaker levels with it before a sweep.
 
 `pink`, `band_level_db`, `signal_level_db`, `trims_to_match`, `landed`, `band_for`, `run_level_match`, `verify_level_match`
 
+### `pipeline.py` (479 lines)
+
+Pure DSP & calibration orchestration pipeline (UI- and HTTP-agnostic).
+
+`build_before_after`, `design_profile`, `score_verification`, `refine_profile`, `analyze_sweep_recording`, `analyze_level_recording`
+
 ### `plan.py` (244 lines)
 
 One negotiation over the whole signal path, instead of a decision at every link.
@@ -576,7 +582,7 @@ Closing the loop: measure the corrected system, and let what it says change the 
 
 `deviation_db`, `Alignment`, `align_crossover`, `Pass`, `Run`, `decide`
 
-### `web_app.py` (2218 lines)
+### `web_app.py` (1938 lines)
 
 Clean local web backend (BFF) for the modern Antinode Web/Desktop UI.
 

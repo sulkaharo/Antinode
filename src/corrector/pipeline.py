@@ -1,0 +1,478 @@
+"""Pure DSP & calibration orchestration pipeline (UI- and HTTP-agnostic).
+
+Single owner for the multi-stage workflows that previously lived duplicated
+inside UI adapters (`web_app.py` and `gui_workers.py`):
+
+* `design_profile`: CAP modal decay analysis -> multicore per-channel design
+  (Fixed-Pole Parallel 0 ms or Mixed-Phase FIR) -> L/R, surround & L-C-R timbre
+  matching -> ITD & crossover phase alignment -> inter-channel delays/trims.
+* `score_verification`: score a corrected verification sweep (per speaker plus
+  full-system acoustic sum) against target and predicted response.
+* `refine_profile`: damped, seat-weighted closed-loop residual refinement.
+* `analyze_sweep_recording`: trigger alignment, clock-drift compensation, IR
+  extraction, and schedule-start subtraction.
+* `analyze_level_recording`: burst-train alignment, noise-floor subtraction,
+  +6 dB SNR ladder decision, and role-separated level-match trims.
+"""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import os
+import time
+from typing import Any, Callable
+
+import numpy as np
+
+from . import targets as _targets
+from .analyze import smooth_erb
+from .design import default_target, design_channel
+
+
+ProgressFn = Callable[[float, str, str], None]
+
+
+def build_before_after(corrs: dict, tgt_fn, role_by_ch: dict | None = None) -> dict | None:
+    """Build averaged Before / Predicted / Target response curves on a 220-point log grid."""
+    roles = role_by_ch or {}
+    grid = np.geomspace(20.0, 20000.0, 220)
+    before_mags, after_mags = [], []
+    plot_chans = [ch for ch in corrs if roles.get(ch) != "sub"] or list(corrs)
+    for ch in plot_chans:
+        c = corrs[ch]
+        if getattr(c, "freqs", None) is not None:
+            if getattr(c, "measured_db", None) is not None:
+                before_mags.append(np.interp(grid, c.freqs, c.measured_db))
+            if getattr(c, "predicted_db", None) is not None:
+                after_mags.append(np.interp(grid, c.freqs, c.predicted_db))
+    tgt_db = np.asarray(tgt_fn(grid), float)
+    if not (before_mags and after_mags):
+        return None
+    b_avg = smooth_erb(grid, np.mean(before_mags, axis=0), "db")
+    a_avg = smooth_erb(grid, np.mean(after_mags, axis=0), "db")
+    return {
+        "f": [round(float(x), 1) for x in grid],
+        "before": [round(float(x), 2) for x in b_avg],
+        "after": [round(float(x), 2) for x in a_avg],
+        "target": [round(float(x), 2) for x in tgt_db],
+    }
+
+
+def design_profile(
+    positions: list,
+    groups: list,
+    arrivals: dict | None,
+    fs: int,
+    *,
+    cal_path: str = "",
+    target_name: str = "Vocal clarity",
+    strength: float = 1.0,
+    max_boost_db: float = 6.0,
+    realization: str = "parallel",
+    role_by_ch: dict[int, str] | None = None,
+    name_by_ch: dict[int, str] | None = None,
+    crossover_hz_by_ch: dict[int, float] | None = None,
+    taps: int = 16384,
+    on_progress: ProgressFn | None = None,
+) -> dict[str, Any]:
+    """Run the full 5-stage room-correction design pipeline.
+
+    Returns a dict with:
+      corrs, delays, gains, cap_by_ch, mask_by_ch, before_after,
+      target_name, fs, n_positions, elapsed_s.
+    """
+    t0 = time.monotonic()
+
+    def _tick(pct: float, stage: str, msg: str) -> None:
+        if on_progress is not None:
+            on_progress(round(float(pct), 3), stage, msg)
+
+    roles = dict(role_by_ch or {})
+    names = dict(name_by_ch or {})
+    xo_map = dict(crossover_hz_by_ch or {})
+    tgt_fn = _targets.target_fn(target_name) if target_name in _targets.TARGETS else default_target
+
+    # 1. Optional microphone calibration
+    cal = None
+    if cal_path and os.path.isfile(cal_path):
+        try:
+            from .measure import load_calibration
+            cal = load_calibration(cal_path)
+        except Exception:
+            cal = None
+
+    # Map group index -> logical channel id and gather per-channel IR lists
+    ch_to_irs: dict[int, list] = {}
+    for gi, g in enumerate(groups):
+        ch = int(g[0]) if isinstance(g, (list, tuple)) and g else int(gi)
+        irs = [pos[gi] for pos in positions if gi in pos and pos[gi] is not None]
+        if irs:
+            ch_to_irs[ch] = irs
+    chans = sorted(ch_to_irs)
+
+    # 2. Common-pole modal decay control (CAP biquads)
+    cap_by_ch: dict[int, list] = {}
+    mask_by_ch: dict[int, Any] = {}
+    cap_sos_by_ch: dict[int, Any] = {}
+    mode_freqs = None
+    t60_hint = 0.45
+    try:
+        from .modal import cap_no_boost_mask, cap_sections, cap_sos, estimate_common_poles
+        _tick(0.10, "cap", "Analysing room modes (CAP)...")
+        modes = estimate_common_poles(ch_to_irs, fs)
+        if modes:
+            mode_freqs = [m.f_hz for m in modes]
+            t60_hint = max(float(np.median([m.t60_s for m in modes])), 0.15)
+            for ch in chans:
+                secs = cap_sections(modes, ch, fs)
+                if secs:
+                    cap_by_ch[ch] = secs
+                    cap_sos_by_ch[ch] = cap_sos(secs)
+                    mask_by_ch[ch] = cap_no_boost_mask(secs, fs, 1 << 16)
+    except Exception:
+        cap_by_ch, mask_by_ch, cap_sos_by_ch = {}, {}, {}
+
+    # 3. Per-channel design concurrently across CPU cores (LAPACK releases the GIL)
+    corrs: dict[int, Any] = {}
+    n_ch = len(chans)
+    _tick(0.15, "channels", f"Designing {n_ch} channels in parallel...")
+
+    def _design_one(ch: int):
+        irs = ch_to_irs[ch]
+        sos = cap_sos_by_ch.get(ch)
+        mask = mask_by_ch.get(ch)
+        if realization in ("parallel", "parallel-phase"):
+            from .parallel import design_channel_parallel
+            return ch, design_channel_parallel(
+                irs, fs, target_fn=tgt_fn, taps=taps, cal=cal,
+                max_boost_db=max_boost_db, protect_f=35.0,
+                mode_freqs=mode_freqs, t60_hint=t60_hint,
+                prefilter_sos=sos,
+                no_boost_mask=mask,
+                strength=strength,
+            )
+        return ch, design_channel(
+            irs, fs, taps=taps, cal=cal, target_fn=tgt_fn,
+            max_boost_db=max_boost_db, strength=strength,
+            prefilter_sos=sos,
+            no_boost_mask=mask,
+        )
+
+    workers = min(max(1, os.cpu_count() or 4), max(1, n_ch), 4)
+    done_ch = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [pool.submit(_design_one, ch) for ch in chans]
+        for fut in as_completed(futs):
+            ch, c = fut.result()
+            corrs[ch] = c
+            done_ch += 1
+            lbl = names.get(ch) or f"Ch {ch + 1}"
+            _tick(
+                0.15 + 0.65 * (done_ch / max(1, n_ch)),
+                "channels",
+                f"Designed {lbl} ({done_ch}/{n_ch})...",
+            )
+    corrs = {ch: corrs[ch] for ch in sorted(corrs)}
+
+    # 4. Multichannel coherence: symmetric pairs, L-C-R matching, ITD & crossover phase
+    _tick(0.84, "coherence", "Matching pairs, L-C-R & crossover phase...")
+    from .export import inter_channel_align
+    try:
+        from .design import (
+            align_crossover_phase, align_interaural_phase,
+            match_channel_group, match_channel_pair,
+        )
+        if {0, 1} <= set(corrs):
+            corrs = match_channel_pair(
+                corrs, left=0, right=1, max_boost_db=max_boost_db,
+                no_boost_mask=mask_by_ch or None,
+            )
+            c_ch = next(
+                (ch for ch in corrs if ch not in (0, 1)
+                 and roles.get(ch) != "sub"
+                 and names.get(ch) in ("C", "FC", "CENTER", "CENTRE")),
+                None,
+            )
+            if c_ch is not None:
+                corrs = match_channel_group(
+                    corrs, (0, 1, c_ch), f_lo=80.0, max_boost_db=max_boost_db,
+                    no_boost_mask=mask_by_ch or None,
+                )
+            for pair_names in (("RL", "RR"), ("SL", "SR")):
+                l_ch = next((ch for ch in corrs if names.get(ch) == pair_names[0]), None)
+                r_ch = next((ch for ch in corrs if names.get(ch) == pair_names[1]), None)
+                if l_ch is not None and r_ch is not None:
+                    corrs = match_channel_pair(
+                        corrs, left=l_ch, right=r_ch, max_boost_db=max_boost_db,
+                        no_boost_mask=mask_by_ch or None,
+                    )
+            corrs = align_interaural_phase(corrs, left=0, right=1, max_latency_ms=2.0)
+        sub_ch = next((ch for ch in corrs if roles.get(ch) == "sub"), None)
+        if sub_ch is not None and {0, 1} <= set(ch_to_irs):
+            _, dlys0 = inter_channel_align(corrs, fs, arrivals or None)
+            xo_hz = float(xo_map.get(sub_ch, 80.0))
+            corrs = align_crossover_phase(
+                corrs, main_channels=(0, 1), sub_channel=sub_ch,
+                irs_by_ch=ch_to_irs, fs=fs, crossover_hz=xo_hz,
+                delays_ms=dlys0, max_latency_ms=2.0,
+            )
+    except Exception:
+        pass
+
+    # 5. Inter-channel level trims & arrival delays
+    gains, delays = inter_channel_align(corrs, fs, arrivals or None)
+    ba = build_before_after(corrs, tgt_fn, roles)
+
+    return {
+        "corrs": corrs,
+        "gains": gains,
+        "delays": delays,
+        "cap_by_ch": cap_by_ch,
+        "mask_by_ch": mask_by_ch,
+        "before_after": ba,
+        "target_name": target_name,
+        "fs": int(fs),
+        "n_positions": len(positions),
+        "elapsed_s": round(time.monotonic() - t0, 1),
+    }
+
+
+def score_verification(
+    irs: dict,
+    groups: list,
+    fs: int,
+    *,
+    cal_path: str = "",
+    target_name: str = "Vocal clarity",
+    role_by_ch: dict[int, str] | None = None,
+    predicted_corrs: dict | None = None,
+    prev_best_dev: float | None = None,
+) -> dict[str, Any]:
+    """Score a corrected re-measurement against the target and optional predicted response."""
+    from .analyze import reference_level, smooth_variable_octave
+    from .design import spatial_stats
+    from .tune import CONVERGED_DB, REGRESSED_DB, deviation_db
+
+    roles = role_by_ch or {}
+    corrs = predicted_corrs or {}
+    tgt_fn = _targets.target_fn(target_name) if target_name in _targets.TARGETS else default_target
+    cal = None
+    if cal_path and os.path.isfile(cal_path):
+        try:
+            from .measure import load_calibration
+            cal = load_calibration(cal_path)
+        except Exception:
+            cal = None
+
+    nfft = 1 << 16
+    grid = np.geomspace(20.0, 20000.0, 220)
+    achieved_by_ch: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    devs, resid = [], []
+    sum_curve = None
+    sum_dev = None
+
+    for gi, ir in irs.items():
+        if gi >= len(groups) or ir is None:
+            continue
+        g = groups[gi]
+        is_sum = len(g) > 1
+        f, db, _ = spatial_stats([ir], fs, nfft)
+        if cal is not None:
+            db = cal.correct_magnitude_db(f, db)
+        db = db - reference_level(f, db)
+        m = f > 0
+        fm = f[m]
+        db_s = smooth_variable_octave(fm, db[m], frac_lo=12.0, frac_hi=3.0, f_hi=2000.0, domain="db")
+        if is_sum:
+            sum_dev = round(float(deviation_db(fm, db_s, tgt_fn)), 2)
+            sum_curve = smooth_erb(grid, np.interp(grid, fm, db_s), "db")
+            continue
+        ch = int(g[0])
+        achieved_by_ch[ch] = (fm, db_s)
+        if roles.get(ch) != "sub":
+            devs.append(deviation_db(fm, db_s, tgt_fn))
+        if ch in corrs and getattr(corrs[ch], "predicted_db", None) is not None:
+            cf = np.asarray(corrs[ch].freqs, float)
+            pred = np.interp(fm, cf, np.asarray(corrs[ch].predicted_db, float))
+            r = smooth_erb(fm, db_s - pred, "db")
+            mid = (fm >= 200) & (fm <= 2000)
+            if mid.any():
+                r = r - np.median(r[mid])
+            mb = (fm >= 40) & (fm <= 16000)
+            if mb.any():
+                resid.append(float(np.sqrt(np.mean(r[mb] ** 2))))
+
+    dev_target = round(float(np.mean(devs)), 2) if devs else None
+    residual = round(float(np.mean(resid)), 2) if resid else None
+
+    plot_chans = [ch for ch in achieved_by_ch if roles.get(ch) != "sub"] or list(achieved_by_ch)
+    ach_avg = None
+    if plot_chans:
+        stacked = [np.interp(grid, achieved_by_ch[ch][0], achieved_by_ch[ch][1]) for ch in plot_chans]
+        ach_avg = smooth_erb(grid, np.mean(stacked, axis=0), "db")
+
+    verdict = "verified"
+    if dev_target is not None and prev_best_dev is not None:
+        delta = prev_best_dev - dev_target
+        if delta >= CONVERGED_DB:
+            verdict = "improved"
+        elif delta < -REGRESSED_DB:
+            verdict = "regressed"
+        else:
+            verdict = "converged"
+
+    return {
+        "achieved": achieved_by_ch,
+        "dev_target": dev_target,
+        "dev_sum": sum_dev,
+        "residual": residual,
+        "verdict": verdict,
+        "curve": {
+            "f": [round(float(x), 1) for x in grid],
+            "achieved": [round(float(x), 2) for x in ach_avg] if ach_avg is not None else None,
+            "sum": [round(float(x), 2) for x in sum_curve] if sum_curve is not None else None,
+        },
+    }
+
+
+def refine_profile(
+    corrs: dict,
+    achieved: dict,
+    *,
+    target_name: str = "Vocal clarity",
+    max_boost_db: float = 6.0,
+    no_boost_mask: dict | None = None,
+    damping: float | None = None,
+    n_positions: int = 1,
+    role_by_ch: dict[int, str] | None = None,
+) -> tuple[dict, dict | None]:
+    """Fold a measured verification residual back into `corrs` with damping and seat weighting."""
+    from .design import refine_from_measured
+    from .tune import DAMPING
+
+    tgt_fn = _targets.target_fn(target_name) if target_name in _targets.TARGETS else default_target
+    refined = refine_from_measured(
+        corrs,
+        achieved,
+        tgt_fn,
+        max_trim_db=3.0,
+        max_boost_db=float(max_boost_db),
+        no_boost_mask=no_boost_mask or None,
+        damping=float(DAMPING if damping is None else damping),
+        seat_weighted=int(n_positions) > 1,
+    )
+    ba = build_before_after(refined, tgt_fn, role_by_ch)
+    return refined, ba
+
+
+def analyze_sweep_recording(
+    rec: np.ndarray,
+    sweep,
+    sched,
+    fs: int,
+    *,
+    ir_seconds: float = 1.0,
+    return_arrivals: bool = True,
+    pad_s: float = 3.0,
+) -> tuple[dict, dict | None]:
+    """Align a staggered sweep recording, remove clock drift, and extract per-group IRs & arrivals."""
+    from .sweep import correct_clock_drift, deconvolve, extract_scheduled
+
+    peak = float(np.max(np.abs(rec))) if len(rec) else 0.0
+    if peak < 1e-3:
+        raise ValueError(
+            f"Microphone heard nothing (peak {20 * np.log10(max(peak, 1e-12)):.0f} dBFS). "
+            "Check your microphone selection and speaker volume."
+        )
+
+    y = np.abs(deconvolve(rec, sweep))
+    nominal0 = sched.starts[0] + sweep.ref_index
+    win = min(len(y), nominal0 + int((pad_s * 2 + 1.0) * fs))
+    found0 = int(np.argmax(y[:win]))
+    shift = found0 - nominal0
+    if shift > 0:
+        rec = rec[shift:]
+    elif shift < 0:
+        rec = np.concatenate([np.zeros(-shift), rec])
+
+    rec, _ppm = correct_clock_drift(rec, sched, sweep)
+    length = int(ir_seconds * fs)
+    pre = int(5.0e-3 * fs)
+    if return_arrivals:
+        irs, raw_arrivals = extract_scheduled(
+            rec, sched, sweep, length=length, pre=pre, return_arrivals=True,
+        )
+        arrivals = {gi: raw_arrivals[gi] - sched.starts[gi] for gi in raw_arrivals}
+        return irs, arrivals
+    irs = extract_scheduled(rec, sched, sweep, length=length, pre=pre, return_arrivals=False)
+    return irs, None
+
+
+def analyze_level_recording(
+    rec: np.ndarray,
+    fs: int,
+    outs: list[int],
+    slots: dict[int, tuple[int, int]],
+    *,
+    seconds: float,
+    gap: float,
+    dbfs: float,
+    roles: dict[int, str],
+    bands: dict[int, tuple[float, float]],
+    names: dict[int, str],
+) -> dict[str, Any]:
+    """Analyse a pink-noise burst recording: SNR ladder decision or role-separated trims."""
+    from . import pinknoise as _pn
+    from .runtime import find_burst_train
+
+    peak = float(np.max(np.abs(rec))) if len(rec) else 0.0
+    if peak < 1e-4:
+        raise ValueError(
+            f"Microphone heard nothing (peak {20 * np.log10(max(peak, 1e-12)):.0f} dBFS). "
+            "Check your microphone selection and speaker volume."
+        )
+
+    burst_n = int(float(seconds) * fs)
+    gap_n = int(float(gap) * fs)
+    off = find_burst_train(rec, fs, [slots[c][0] for c in outs if c in slots], burst_n)
+
+    sig_levels: dict[int, float] = {}
+    snrs: dict[int, float] = {}
+    weak: list[int] = []
+    for ch in outs:
+        if ch not in slots:
+            continue
+        s0, s1 = slots[ch]
+        a, b = max(0, s0 + off), min(len(rec), s1 + off)
+        band = bands.get(ch, _pn.band_for(roles.get(ch, "main")))
+        f0 = max(0, a - gap_n // 2)
+        lv = float(_pn.band_level_db(rec[a:b], fs, band))
+        fl = float(_pn.band_level_db(rec[f0:a], fs, band))
+        snr = lv - fl
+        snrs[ch] = snr
+        sig_levels[ch] = float(_pn.signal_level_db(lv, fl))
+        if snr < _pn.MIN_SNR_DB:
+            weak.append(ch)
+
+    if weak and dbfs < float(_pn.MAX_DBFS):
+        return {
+            "retry_dbfs": min(float(_pn.MAX_DBFS), float(dbfs) + 6.0),
+            "weak": [names.get(c, f"Ch {c + 1}") for c in weak],
+        }
+
+    trims = _pn.trims_to_match(sig_levels, roles=roles)
+    channels = []
+    for ch in outs:
+        if ch not in sig_levels:
+            continue
+        channels.append({
+            "out": ch,
+            "name": names.get(ch, f"Ch {ch + 1}"),
+            "level_db": round(sig_levels[ch], 1),
+            "snr_db": round(snrs.get(ch, 0.0), 1),
+            "trim_db": round(float(trims.get(ch, 0.0)), 1),
+        })
+    return {
+        "retry_dbfs": None,
+        "trims": trims,
+        "channels": channels,
+    }

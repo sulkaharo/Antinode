@@ -1,0 +1,91 @@
+"""Direct unit tests for the UI-agnostic DSP orchestration module (`src/corrector/pipeline.py`)."""
+from __future__ import annotations
+
+import numpy as np
+
+from corrector import pipeline
+
+
+def _synthetic_ir(fs: int = 48000, delay_samp: int = 100, refl_gain: float = 0.25) -> np.ndarray:
+    ir = np.zeros(fs // 4, dtype=np.float64)
+    ir[delay_samp] = 1.0
+    ir[delay_samp + 80] = refl_gain
+    return ir
+
+
+def test_design_verify_and_refine_pipeline_end_to_end():
+    fs = 48000
+    ir0 = _synthetic_ir(fs, 100, 0.25)
+    ir1 = _synthetic_ir(fs, 105, 0.20)
+    stages: list[str] = []
+
+    res = pipeline.design_profile(
+        positions=[{0: ir0, 1: ir1}],
+        groups=[[0], [1]],
+        arrivals={0: 100, 1: 105},
+        fs=fs,
+        target_name="Vocal clarity",
+        realization="parallel",
+        role_by_ch={0: "main", 1: "main"},
+        name_by_ch={0: "FL", 1: "FR"},
+        taps=4096,
+        on_progress=lambda _pct, stage, _msg: stages.append(stage),
+    )
+    assert set(res["corrs"].keys()) == {0, 1}
+    assert "channels" in stages and "coherence" in stages
+    assert res["before_after"] and len(res["before_after"]["f"]) > 50
+
+    ver = pipeline.score_verification(
+        irs={0: ir0, 1: ir1, 2: ir0 + ir1},
+        groups=[[0], [1], [0, 1]],
+        fs=fs,
+        target_name="Vocal clarity",
+        role_by_ch={0: "main", 1: "main"},
+        predicted_corrs=res["corrs"],
+    )
+    assert ver["dev_target"] is not None
+    assert ver["dev_sum"] is not None
+    assert ver["verdict"] == "verified"
+    assert ver["curve"]["achieved"] is not None
+    assert ver["curve"]["sum"] is not None
+
+    refined, ba = pipeline.refine_profile(
+        res["corrs"],
+        ver["achieved"],
+        target_name="Vocal clarity",
+        n_positions=1,
+        role_by_ch={0: "main", 1: "main"},
+    )
+    assert set(refined.keys()) == {0, 1}
+    assert ba and len(ba["f"]) > 50
+
+
+def test_analyze_sweep_and_level_recordings():
+    from corrector.sweep import make_sweep, staggered_excitation
+
+    fs = 48000
+    sweep = make_sweep(duration=1.0, fs=fs, f2=18000.0)
+    sched = staggered_excitation(sweep, 3, [[0], [1], [2]])
+    buf = sched.buffer
+    mono = np.zeros(len(buf) + 400, dtype=np.float64)
+    mono[100:100 + len(buf)] += 0.3 * buf[:, 0]
+    mono[120:120 + len(buf)] += 0.3 * buf[:, 1]
+    mono[100:100 + len(buf)] += 0.3 * buf[:, 2]
+
+    irs, arrivals = pipeline.analyze_sweep_recording(mono, sweep, sched, fs, ir_seconds=0.5, return_arrivals=True)
+    assert set(irs.keys()) == {0, 1, 2}
+    assert arrivals is not None
+    assert abs((arrivals[1] - arrivals[0]) - 20) <= 2
+
+    # Level recording: weak pass requests +6 dB retry
+    rng = np.random.default_rng(11)
+    burst_n = int(0.5 * fs)
+    gap_n = int(0.4 * fs)
+    slots = {0: (gap_n, gap_n + burst_n), 1: (gap_n * 2 + burst_n, gap_n * 2 + burst_n * 2)}
+    total = gap_n * 3 + burst_n * 2
+    weak = 1e-3 * rng.standard_normal(total)
+    out = pipeline.analyze_level_recording(
+        weak, fs, [0, 1], slots, seconds=0.5, gap=0.4, dbfs=-40.0,
+        roles={0: "main", 1: "main"}, bands={}, names={0: "FL", 1: "FR"},
+    )
+    assert out["retry_dbfs"] == -34.0
