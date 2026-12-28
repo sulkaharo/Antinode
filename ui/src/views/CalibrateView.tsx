@@ -40,7 +40,10 @@ export function CalibrateView({ state, onRefresh }: Props) {
   const [strength, setStrength] = useState(100)
   const [maxBoost, setMaxBoost] = useState(6.0)
   const [realization, setRealization] = useState<'parallel' | 'fir'>('parallel')
-  const [profileName, setProfileName] = useState('')
+  const [profileName, setProfileName] = useState(
+    state.measurements[0] ? `${state.measurements[0]} (Vocal clarity)` : ''
+  )
+  const [customProfileName, setCustomProfileName] = useState(false)
   const [pushOnSave, setPushOnSave] = useState(state.is_remote)
   const [showAdv, setShowAdv] = useState(false)
   const [jobMsg, setJobMsg] = useState('')
@@ -91,6 +94,12 @@ export function CalibrateView({ state, onRefresh }: Props) {
     f: number[]
     db: number[]
   } | null>(null)
+
+  useEffect(() => {
+    if (!customProfileName && measName) {
+      setProfileName(`${measName} (${target})`)
+    }
+  }, [measName, target, customProfileName])
 
   useEffect(() => {
     if (!target) return
@@ -547,9 +556,12 @@ export function CalibrateView({ state, onRefresh }: Props) {
                 03 · Profile Name (optional)
               </label>
               <input
-                placeholder="e.g. Living Room 7.1"
+                placeholder="e.g. 7.1 (Vocal clarity) — leave blank for preview only"
                 value={profileName}
-                onChange={(e) => setProfileName(e.target.value)}
+                onChange={(e) => {
+                  setCustomProfileName(true)
+                  setProfileName(e.target.value)
+                }}
                 className="w-full rounded-md border border-[#24272D] bg-[#090A0C] px-3 py-2 text-xs text-[#ECEAE4] placeholder:text-[#4F535C]"
               />
               {state.is_remote && (

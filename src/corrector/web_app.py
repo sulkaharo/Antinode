@@ -1751,13 +1751,7 @@ class AppBridge:
         meta_out["refine_passes"] = last["refine_passes"]
         last["meta"] = meta_out
 
-        active_prof = ""
-        try:
-            tp = self.rt().transport()
-            active_prof = str(getattr(tp, "profile", "") or "")
-        except Exception:
-            pass
-        save_name = str(body.get("save_name") or last.get("save_name") or active_prof or "").strip()
+        save_name = str(body.get("save_name") or last.get("save_name") or "").strip()
         pushed = False
         push_err = ""
         if save_name:
