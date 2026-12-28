@@ -1193,9 +1193,17 @@ class AppBridge:
             arrivals=True,
             through_engines=through_engines,
         )
+        on_pi_direct = (not self.host and _plat.IS_LINUX)
         prepared = False
         if through_engines:
-            perr = rt.measure_prepare(params)
+            if on_pi_direct:
+                from . import remote_measure as _rm
+                pr = _rm.measure_prepare(params.as_dict())
+                perr = str(pr.get("error") or "") if isinstance(pr, dict) else ""
+                if isinstance(pr, dict) and pr.get("fs"):
+                    params.path_fs = int(pr["fs"])
+            else:
+                perr = rt.measure_prepare(params)
             if perr:
                 return {"ok": False, "error": f"Could not prepare engine for sweep: {perr}"}
             prepared = True
@@ -1208,13 +1216,19 @@ class AppBridge:
 
         def _play():
             time.sleep(0.35)
-            play_err["e"] = rt.play_sweep(params) or ""
+            if on_pi_direct:
+                from . import remote_measure as _rm
+                r = _rm.play_sweep(params.as_dict())
+                play_err["e"] = str(r.get("error") or "") if isinstance(r, dict) else ""
+            else:
+                play_err["e"] = rt.play_sweep(params) or ""
 
         th = threading.Thread(target=_play, daemon=True)
         th.start()
         self._browser_cap = {
             "params": params, "groups": groups, "fs": sweep.fs, "cal_path": cal_path,
-            "prepared": prepared, "thread": th, "play_err": play_err, "cfg": cfg,
+            "prepared": prepared, "on_pi_direct": on_pi_direct,
+            "thread": th, "play_err": play_err, "cfg": cfg,
             "sweep": sweep, "sched": sched,
         }
         return {
@@ -1291,7 +1305,11 @@ class AppBridge:
         finally:
             if sess.get("prepared"):
                 try:
-                    rt.measure_release()
+                    if sess.get("on_pi_direct"):
+                        from . import remote_measure as _rm
+                        _rm.measure_release()
+                    else:
+                        rt.measure_release()
                 except Exception:
                     pass
 
