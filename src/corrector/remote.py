@@ -1275,6 +1275,7 @@ def run(port: int = 8080, capture: str = "", playback: str = "",
                               flush=True)
                         break
                     except OSError:
+                        # silent on purpose: 443 may be busy or unprivileged; fall back to 8443
                         continue
         except Exception as e:
             print(f"  https: not enabled ({e})", flush=True)

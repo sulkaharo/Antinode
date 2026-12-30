@@ -259,7 +259,7 @@ playback or as a Dock/Taskbar icon):
 
 ### Troubleshooting
 - **Can't open `http://antinode.local`?**
-  - Try the Pi's IP address directly (e.g. `http://192.168.10.208` or `:8080`), or click
+  - Try the Pi's IP address directly (e.g. `http://<pi-ip>` or `http://<pi-ip>:8080`), or click
     **`SCAN LAN`** in the top-right target engine switcher.
   - Prefer Ethernet over Wi-Fi if your router isolates mDNS or if Pi Wi-Fi power-save drops idle
     connections.

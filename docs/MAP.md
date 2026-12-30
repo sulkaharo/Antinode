@@ -18,8 +18,8 @@ Two rules that go with it:
 ## Do not read these whole
 
 * `gui_workers.py` -- 2204 lines
-* `web_app.py` -- 2155 lines
-* `remote.py` -- 1468 lines
+* `web_app.py` -- 2180 lines
+* `remote.py` -- 1469 lines
 * `design.py` -- 1403 lines
 * `gui_feat_routing.py` -- 1289 lines
 * `export.py` -- 1220 lines
@@ -416,7 +416,7 @@ Auditory thresholds and models: what is audible, as distinct from what is measur
 
 `reflection_detect_db`, `echo_threshold_db`, `reflection_verdict`, `group_delay_audible_ms`, `ripple_jnd_db`, `audible`, `roex_p`, `excitation_pattern`, `excitation_deviation_db`, `zwicker_loudness`
 
-### `remote.py` (1468 lines)
+### `remote.py` (1469 lines)
 
 Mobile web remote — a phone-friendly control surface for playback.
 
@@ -582,7 +582,7 @@ Closing the loop: measure the corrected system, and let what it says change the 
 
 `deviation_db`, `Alignment`, `align_crossover`, `Pass`, `Run`, `decide`
 
-### `web_app.py` (2155 lines)
+### `web_app.py` (2180 lines)
 
 Clean local web backend (BFF) for the modern Antinode Web/Desktop UI.
 
