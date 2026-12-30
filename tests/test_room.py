@@ -67,8 +67,10 @@ def test_a_towers_level_is_the_measured_output_and_only_its_shape_is_the_program
  for(int p=0;p<ROOM_PROG;p++) for(int k=0;k<ROOM_BANDS;k++) hz[p][k]=-120;
  hz[0][10]=-20; hz[0][5]=-30;
  for(int j=0;j<2;j++){ bool ok=room_bands(-40-10*j,w,hz,false,b); double e=0;
-  for(int k=0;k<ROOM_BANDS;k++) e+=pow(10,b[k]/10); printf("%d %.2f %.2f\\n",ok,10*log10(e),b[10]-b[5]); }
- for(int k=0;k<ROOM_BANDS;k++) hz[0][k]=-120; printf("%d\\n",room_bands(-40,w,hz,false,b));
+  for(int k=0;k<ROOM_BANDS;k++) e+=pow(10,b[k]/10);
+  printf("%d %.2f %.2f\\n",ok,10*log10(e),b[10]-b[5]); }
+ for(int k=0;k<ROOM_BANDS;k++) hz[0][k]=-120;
+ printf("%d\\n",room_bands(-40,w,hz,false,b));
 """)
     a, b, none = out.splitlines()
     assert a.split()[0] == "1" and float(a.split()[1]) == pytest.approx(-40, abs=0.1)

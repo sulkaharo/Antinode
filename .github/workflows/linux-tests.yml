@@ -45,18 +45,20 @@ jobs:
       # ALSA headers, so `linux/antinode-tee.c` is COMPILED here rather than only on the Pi.
       # The tee is the one piece of C in the project and nothing outside the appliance ever
       # built it -- a syntax error reached the Pi and was found by the deploy failing.
-      - name: Install ALSA development headers
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Install ALSA and PortAudio libraries
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libportaudio2
 
       - name: Install dependencies
         # --extra dev is load-bearing: run_tests.py is a pytest wrapper and exits 4 without
         # pytest rather than running a reduced suite. See the note in windows-exe.yml.
-        run: uv sync --extra hw --extra ha --extra dev
+        run: uv sync --extra hw --extra gui --extra web --extra ha --extra dev
 
-      - name: Compile the loopback tee
-        # -Werror on purpose. This file runs as a real-time thread on the appliance and a
+      - name: Compile the loopback tee and surround steerer
+        # -Werror on purpose. These run as real-time processes on the appliance and a
         # warning here is the class of thing that becomes an audible fault.
-        run: gcc -O2 -Wall -Wextra -Werror -o /tmp/antinode-tee linux/antinode-tee.c -lasound -lpthread
+        run: |
+          gcc -O2 -Wall -Wextra -Werror -o /tmp/antinode-tee linux/antinode-tee.c -lasound -lpthread
+          gcc -O2 -Wall -Wextra -Werror -std=gnu11 -o /tmp/antinode-steer linux/antinode-steer.c -lm
 
       - name: Shell-check the install scripts
         # `bash -n` on Linux, where the scripts actually run. tests/test_pi_scripts.py skips
