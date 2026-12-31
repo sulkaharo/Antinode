@@ -373,3 +373,50 @@ def test_profile_usage_label_and_realization_mapping(monkeypatch):
     assert profs["Room FIR"]["usage_label"] == "Music"
     assert profs["Explicit Music"]["usage_label"] == "Music"
     assert profs["Explicit Movies"]["usage_label"] == "Movies & Music"
+
+
+def test_start_design_job_persists_usage_and_selects_realization_end_to_end(tmp_path, monkeypatch):
+    """End-to-end proof: start_design_job with usage='music' vs 'movies_music' runs the real
+    pipeline, saves the profile on disk with the expected realization+usage, and surfaces the
+    right badge in list_profiles()."""
+    import time
+    import numpy as np
+    from corrector import store
+
+    monkeypatch.setenv("CORRECTOR_HOME", str(tmp_path))
+    fs = 48000
+    ir = np.zeros(fs // 4, dtype=np.float64)
+    ir[100] = 1.0
+    ir[180] = 0.2
+    store.save_measurement("TestRoom", [{0: ir, 1: ir}], [[0], [1]], {0: 100, 1: 100}, fs)
+
+    b = AppBridge(initial_host="")
+    for usage, exp_real, exp_label, prof_name in [
+        ("movies_music", "parallel", "Movies & Music", "Room Movies"),
+        ("music", "fir", "Music", "Room Music"),
+    ]:
+        jid = b.start_design_job({
+            "measurement": "TestRoom",
+            "target": "Vocal clarity",
+            "strength": 1.0,
+            "max_boost": 6.0,
+            "usage": usage,
+            "save_name": prof_name,
+        })["job_id"]
+        deadline = time.monotonic() + 30.0
+        st = b._jobs[jid]
+        while st and st["status"] == "running" and time.monotonic() < deadline:
+            time.sleep(0.05)
+            st = b._jobs[jid]
+        assert st and st["status"] == "done", st
+        _corrs, meta = store.load_profile(prof_name)
+        assert meta["realization"] == exp_real
+        assert meta["usage"] == usage
+
+    listed = {p["name"]: p for p in b.list_profiles()}
+    assert listed["Room Movies"]["usage"] == "movies_music"
+    assert listed["Room Movies"]["usage_label"] == "Movies & Music"
+    assert listed["Room Movies"]["realization"] == "parallel"
+    assert listed["Room Music"]["usage"] == "music"
+    assert listed["Room Music"]["usage_label"] == "Music"
+    assert listed["Room Music"]["realization"] == "fir"

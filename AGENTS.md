@@ -12,12 +12,14 @@ Core rules
     * Inspect nearby code and existing patterns before introducing a new pattern.
     * Prefer the smallest change that correctly solves the task.
     * Do not refactor unrelated code unless necessary for correctness.
-3. Test behavior, not assumptions.
+3. Test behavior, not assumptions — **always aim to prove implementations actually work**.
+    * Never stop at "it compiles" or a narrow mock when the real path can be exercised locally.
+    * Prove changes through the real entry points: end-to-end backend/API calls against a real temp store, real DSP/C binary execution, and live browser inspection for UI changes.
     * For bug fixes, add or update a test that reproduces the bug when practical.
     * For new behavior, add tests covering the expected behavior and important edge cases.
     * Run the relevant tests after making changes.
     * Run broader checks when the change could affect other components.
-    * Never claim that code works unless it has been verified.
+    * Never claim that code works unless it has been verified; explicitly call out anything that could not be proven (e.g. hardware off-network).
 4. Treat failing tests as evidence.
     * Do not dismiss, disable, loosen, or delete a failing test merely to make the suite pass.
     * Determine whether the failure exposes a defect in the implementation, the test, or an outdated expectation.
