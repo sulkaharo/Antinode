@@ -45,8 +45,8 @@ jobs:
       # ALSA headers, so `linux/antinode-tee.c` is COMPILED here rather than only on the Pi.
       # The tee is the one piece of C in the project and nothing outside the appliance ever
       # built it -- a syntax error reached the Pi and was found by the deploy failing.
-      - name: Install ALSA and PortAudio libraries
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libportaudio2
+      - name: Install ALSA, PortAudio, and desktop test utilities
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libportaudio2 pulseaudio desktop-file-utils
 
       - name: Install dependencies
         # --extra dev is load-bearing: run_tests.py is a pytest wrapper and exits 4 without
@@ -67,6 +67,8 @@ jobs:
           for f in linux/*.sh; do bash -n "$f"; done
 
       - name: Run the test suite
-        # There is no sound card on a CI runner. Anything needing one must skip itself rather
-        # than fail -- the same discipline the Windows job forced.
-        run: uv run python run_tests.py
+        # There is no sound card on a CI runner. Start a dummy PulseAudio daemon so PortAudio
+        # initializes cleanly when sounddevice is imported; anything needing real hardware skips.
+        run: |
+          pulseaudio --start --exit-idle-time=-1 || true
+          uv run python run_tests.py
