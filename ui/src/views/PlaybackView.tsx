@@ -503,7 +503,16 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
                   </div>
 
                   <div className="flex items-center justify-between text-[10px] pt-2 border-t border-[#1E2025]">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        className={`font-mono-tech px-1.5 py-0.5 rounded border ${
+                          p.usage === 'music'
+                            ? 'text-[#E6BC78] bg-[#D4A359]/10 border-[#D4A359]/30'
+                            : 'text-[#8ECAE6] bg-[#8ECAE6]/10 border-[#8ECAE6]/30'
+                        }`}
+                      >
+                        {p.usage_label || (p.usage === 'music' ? 'Music' : 'Movies & Music')}
+                      </span>
                       {p.stale && (
                         <span className="font-mono-tech text-[#E5A93C] bg-[#E5A93C]/10 border border-[#E5A93C]/30 px-1.5 py-0.5 rounded">
                           OLDER ALGO

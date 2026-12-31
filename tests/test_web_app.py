@@ -349,3 +349,27 @@ def test_verify_scoring_and_refine_roundtrip():
     assert ref["ok"] is True, ref
     assert ref["refine_passes"] == 1
     assert ref["before_after"] and len(ref["before_after"]["f"]) > 50
+
+
+def test_profile_usage_label_and_realization_mapping(monkeypatch):
+    """Profile usage maps Music -> fir ('Music') and Movies & Music -> parallel ('Movies & Music')."""
+    from corrector import web_app
+
+    metas = {
+        "Room Pole": {"realization": "parallel", "fs": 48000, "n_channels": 8, "target": "Vocal clarity"},
+        "Room FIR": {"realization": "fir", "fs": 48000, "n_channels": 2, "target": "Harman"},
+        "Explicit Music": {"realization": "fir", "usage": "music", "fs": 48000, "n_channels": 2, "target": "Harman"},
+        "Explicit Movies": {"realization": "parallel", "usage": "movies_music", "fs": 48000, "n_channels": 8, "target": "Vocal clarity"},
+    }
+    monkeypatch.setattr(web_app._store, "list_profiles", lambda: list(metas.keys()))
+    monkeypatch.setattr(web_app, "_read_profile_meta", lambda nm: metas[nm])
+    monkeypatch.setattr(web_app, "_profile_freshness", lambda m: (False, []))
+
+    b = AppBridge(initial_host="")
+    profs = {p["name"]: p for p in b.list_profiles()}
+    assert profs["Room Pole"]["usage"] == "movies_music"
+    assert profs["Room Pole"]["usage_label"] == "Movies & Music"
+    assert profs["Room FIR"]["usage"] == "music"
+    assert profs["Room FIR"]["usage_label"] == "Music"
+    assert profs["Explicit Music"]["usage_label"] == "Music"
+    assert profs["Explicit Movies"]["usage_label"] == "Movies & Music"

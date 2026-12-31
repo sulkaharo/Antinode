@@ -60,6 +60,8 @@ export interface ProfileSummary {
   name: string
   target: string
   realization: string
+  usage?: 'movies_music' | 'music'
+  usage_label?: string
   latency: string
   fs: number
   channels: number

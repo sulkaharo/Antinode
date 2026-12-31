@@ -39,13 +39,12 @@ export function CalibrateView({ state, onRefresh }: Props) {
   const [target, setTarget] = useState('Vocal clarity')
   const [strength, setStrength] = useState(100)
   const [maxBoost, setMaxBoost] = useState(6.0)
-  const [realization, setRealization] = useState<'parallel' | 'fir'>('parallel')
+  const [usage, setUsage] = useState<'movies_music' | 'music'>('movies_music')
   const [profileName, setProfileName] = useState(
     state.measurements[0] ? `${state.measurements[0]} (Vocal clarity)` : ''
   )
   const [customProfileName, setCustomProfileName] = useState(false)
   const [pushOnSave, setPushOnSave] = useState(state.is_remote)
-  const [showAdv, setShowAdv] = useState(false)
   const [jobMsg, setJobMsg] = useState('')
   const [jobPct, setJobPct] = useState<number | null>(null)
   const [jobElapsed, setJobElapsed] = useState<number | null>(null)
@@ -275,7 +274,8 @@ export function CalibrateView({ state, onRefresh }: Props) {
         target,
         strength: strength / 100,
         max_boost: maxBoost,
-        realization,
+        usage,
+        realization: usage === 'music' ? 'fir' : 'parallel',
         save_name: profileName.trim(),
         push: pushOnSave && Boolean(profileName.trim()),
       })
@@ -551,7 +551,53 @@ export function CalibrateView({ state, onRefresh }: Props) {
 
             <div>
               <label className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7C8089] mb-1.5">
-                03 · Profile Name (optional)
+                03 · Intended Use
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setUsage('movies_music')}
+                  className={`rounded-md border p-2.5 text-left transition cursor-pointer ${
+                    usage === 'movies_music'
+                      ? 'border-[#D4A359] bg-[#1F1C16]'
+                      : 'border-[#24272D] bg-[#090A0C] hover:border-[#3A3E47]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-semibold text-[#ECEAE4]">Movies &amp; Music</span>
+                    <span className="font-mono-tech text-[9px] text-[#4ADE80] bg-[#4ADE80]/10 border border-[#4ADE80]/30 px-1.5 py-0.5 rounded">
+                      0 ms
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#8C8F96] mt-1 leading-snug">
+                    Zero-latency fixed-pole filters so dialogue stays in lip-sync with TV and movies.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUsage('music')}
+                  className={`rounded-md border p-2.5 text-left transition cursor-pointer ${
+                    usage === 'music'
+                      ? 'border-[#D4A359] bg-[#1F1C16]'
+                      : 'border-[#24272D] bg-[#090A0C] hover:border-[#3A3E47]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-semibold text-[#ECEAE4]">Music Only</span>
+                    <span className="font-mono-tech text-[9px] text-[#E6BC78] bg-[#D4A359]/10 border border-[#D4A359]/30 px-1.5 py-0.5 rounded">
+                      FIR · ~22 ms
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#8C8F96] mt-1 leading-snug">
+                    Mixed-phase FIR for deeper phase correction. Adds filter delay (can lag TV lip-sync).
+                  </p>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7C8089] mb-1.5">
+                04 · Profile Name (optional)
               </label>
               <input
                 placeholder="e.g. 7.1 (Vocal clarity) — leave blank for preview only"
@@ -572,28 +618,6 @@ export function CalibrateView({ state, onRefresh }: Props) {
                   />
                   Send &amp; play on {state.host_label} after saving
                 </label>
-              )}
-            </div>
-
-            <div className="border-t border-[#1E2025] pt-3">
-              <button
-                onClick={() => setShowAdv((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-[11px] text-[#7C8089] hover:text-[#ECEAE4] cursor-pointer"
-              >
-                {showAdv ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                Advanced realization
-              </button>
-              {showAdv && (
-                <div className="mt-2.5 space-y-1.5">
-                  <select
-                    value={realization}
-                    onChange={(e) => setRealization(e.target.value as 'parallel' | 'fir')}
-                    className="w-full rounded-md border border-[#24272D] bg-[#090A0C] px-2.5 py-1.5 text-xs text-[#ECEAE4]"
-                  >
-                    <option value="parallel">Fixed-Pole Parallel (0 ms — Recommended)</option>
-                    <option value="fir">Mixed-Phase FIR (22 ms)</option>
-                  </select>
-                </div>
               )}
             </div>
 
@@ -1329,11 +1353,22 @@ export function CalibrateView({ state, onRefresh }: Props) {
                       : 'studio-panel hover:border-[#32363E]'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#ECEAE4]">{p.name}</span>
-                    {p.name === state.transport.profile && (
-                      <span className="w-2 h-2 rounded-full bg-[#4ADE80] shadow-[0_0_6px_#4ADE80]" />
-                    )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#ECEAE4] truncate">{p.name}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`font-mono-tech text-[9px] px-1.5 py-0.5 rounded border ${
+                          p.usage === 'music'
+                            ? 'text-[#E6BC78] bg-[#D4A359]/10 border-[#D4A359]/30'
+                            : 'text-[#8ECAE6] bg-[#8ECAE6]/10 border-[#8ECAE6]/30'
+                        }`}
+                      >
+                        {p.usage_label || (p.usage === 'music' ? 'Music' : 'Movies & Music')}
+                      </span>
+                      {p.name === state.transport.profile && (
+                        <span className="w-2 h-2 rounded-full bg-[#4ADE80] shadow-[0_0_6px_#4ADE80]" />
+                      )}
+                    </div>
                   </div>
                   <div className="font-mono-tech text-[10px] text-[#7C8089] mt-1">
                     {p.target} · {p.latency}
@@ -1349,7 +1384,19 @@ export function CalibrateView({ state, onRefresh }: Props) {
               <>
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#1E2025] pb-3.5">
                   <div>
-                    <h2 className="text-base font-semibold text-[#ECEAE4]">{activeLibProf.name}</h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-semibold text-[#ECEAE4]">{activeLibProf.name}</h2>
+                      <span
+                        className={`font-mono-tech text-[10px] px-2 py-0.5 rounded border ${
+                          activeLibProf.usage === 'music'
+                            ? 'text-[#E6BC78] bg-[#D4A359]/10 border-[#D4A359]/30'
+                            : 'text-[#8ECAE6] bg-[#8ECAE6]/10 border-[#8ECAE6]/30'
+                        }`}
+                      >
+                        {activeLibProf.usage_label ||
+                          (activeLibProf.usage === 'music' ? 'Music' : 'Movies & Music')}
+                      </span>
+                    </div>
                     <div className="font-mono-tech text-[11px] text-[#7C8089] mt-0.5">
                       {activeLibProf.target} · {activeLibProf.latency} ·{' '}
                       {Math.round(activeLibProf.fs / 1000)} kHz

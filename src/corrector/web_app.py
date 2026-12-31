@@ -351,6 +351,8 @@ class AppBridge:
             meta = _read_profile_meta(nm)
             stale, stale_files = _profile_freshness(meta)
             real = str(meta.get("realization") or "fir")
+            usage = str(meta.get("usage") or ("movies_music" if real.startswith("parallel") else "music"))
+            usage_label = "Music" if usage == "music" else "Movies & Music"
             latency = "0 ms" if real.startswith("parallel") else "FIR"
             sync_state = cmp_map.get(nm, "same" if not self.host else "unknown")
             ch_map = meta.get("channels")
@@ -359,6 +361,8 @@ class AppBridge:
                 "name": nm,
                 "target": str(meta.get("target") or "default"),
                 "realization": real,
+                "usage": usage,
+                "usage_label": usage_label,
                 "latency": latency,
                 "fs": int(meta.get("fs") or 48000),
                 "channels": n_ch,
@@ -679,7 +683,14 @@ class AppBridge:
                 tgt_name = str(body.get("target") or "Harman")
                 strength = float(body.get("strength", 1.0))
                 max_boost = float(body.get("max_boost", 6.0))
-                realization = str(body.get("realization") or "parallel")
+                usage = str(body.get("usage") or "").strip().lower()
+                if usage == "music":
+                    realization = "fir"
+                elif usage == "movies_music":
+                    realization = "parallel"
+                else:
+                    realization = str(body.get("realization") or "parallel")
+                    usage = "movies_music" if realization.startswith("parallel") else "music"
                 save_name = str(body.get("save_name") or "").strip()
                 push_to_pi = bool(body.get("push", False))
 
@@ -727,6 +738,7 @@ class AppBridge:
                     "strength": strength,
                     "max_boost": max_boost,
                     "realization": realization,
+                    "usage": usage,
                     "source": meas_name,
                     "created": time.strftime("%Y-%m-%d"),
                     "code_stamp": _code_stamp(),
