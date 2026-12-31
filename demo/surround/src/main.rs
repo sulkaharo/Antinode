@@ -1,13 +1,18 @@
 //! surround-film audio PROG.wav SPEAKERS.wav   the soundtrack, and what the speakers get
 //! surround-film stills T...                   single frames (seconds), raw RGBA on stdout
 //! surround-film video [FROM TO]              every frame (or a range, seconds), raw RGBA on stdout
+//! surround-film explain WORK audio|script|stills T...|video [FROM TO]   the room correction explainer
 mod analysis;
 mod film;
+mod body;
+mod explain;
+mod explain_sound;
 mod gfx;
 mod score;
 use std::io::Write;
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    if a[1] == "explain" { return explain::main(&a[2], &a[3..]) }
     let mix = score::compose();
     if a[1] == "audio" {
         score::write_wav(&a[2], &mix);

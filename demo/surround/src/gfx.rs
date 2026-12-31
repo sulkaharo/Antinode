@@ -10,7 +10,7 @@ type V3 = [f32; 3];
 pub type Rgba = [f32; 4];
 
 #[repr(C)] #[derive(Clone, Copy, Pod, Zeroable, Default)]
-pub struct Globals { pub vp: [[f32; 4]; 4], pub eye: [f32; 4], pub a: [f32; 4], pub b: [f32; 4], pub spk: [[f32; 4]; 8], pub col: [[f32; 4]; 8] }
+pub struct Globals { pub vp: [[f32; 4]; 4], pub eye: [f32; 4], pub a: [f32; 4], pub b: [f32; 4], pub spk: [[f32; 4]; 8], pub col: [[f32; 4]; 8], pub plate: [f32; 4], pub drift: [f32; 4] }
 #[repr(C)] #[derive(Clone, Copy, Pod, Zeroable)]
 struct Vert { p: [f32; 4], uv: [f32; 2], c: [f32; 4], k: [f32; 2] }
 
@@ -22,6 +22,11 @@ fn norm(a: V3) -> V3 { let l = dot(a, a).sqrt(); [a[0] / l, a[1] / l, a[2] / l] 
 #[derive(Clone, Copy, Default)]
 pub struct Cam { pub vp: [[f32; 4]; 4], pub tan: f32, pub eye: V3 }
 impl Cam {
+    /// Screen pixels as world units, so flat drawings get the same light and glow as the room.
+    pub fn pixels() -> Cam {
+        let (w, h) = (W as f32 * 0.5, H as f32 * 0.5);
+        Cam { vp: [[1.0 / w, 0.0, 0.0, 0.0], [0.0, -1.0 / h, 0.0, 0.0], [0.0; 4], [-1.0, 1.0, 0.0, 1.0]], tan: h, eye: [0.0; 3] }
+    }
     pub fn look(eye: V3, at: V3, up: V3, fov_deg: f32) -> Cam {
         let f = norm(sub(at, eye));
         let r = norm(cross(f, up));
@@ -49,10 +54,32 @@ impl Cam {
 fn pre(c: Rgba, add: f32) -> Rgba { [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3] * (1.0 - add)] }
 
 #[derive(Default)]
-pub struct Batch { v: Vec<Vert> }
+pub struct Batch { v: Vec<Vert>, /** 1 + the depth layer that may hide what is drawn from here on; 0 for none. */ pub behind: u32 }
 impl Batch {
     pub fn clear(&mut self) { self.v.clear() }
+    /// Everything in `o`, moved with the picture's slow drift.
+    pub fn drifted(&mut self, o: &Batch, z: f32, pan: [f32; 2]) {
+        self.v.extend(o.v.iter().map(|v| { let mut v = *v;
+            v.p[0] = (v.p[0] - 2.0 * pan[0] * (z - 1.0) * v.p[3]) * z;
+            v.p[1] = (v.p[1] + 2.0 * pan[1] * (z - 1.0) * v.p[3]) * z;
+            v }));
+    }
+    /// Everything in `o`, made `k` times as large and moved so that pixel `a` lands on pixel `b`.
+    pub fn moved(&mut self, o: &Batch, k: f32, a: [f32; 2], b: [f32; 2]) {
+        self.v.extend(o.v.iter().map(|v| { let mut v = *v;
+            v.p[0] = (b[0] + ((v.p[0] + 1.0) * W as f32 * 0.5 - a[0]) * k) / W as f32 * 2.0 - 1.0;
+            v.p[1] = 1.0 - (b[1] + ((1.0 - v.p[1]) * H as f32 * 0.5 - a[1]) * k) / H as f32 * 2.0;
+            v }));
+    }
+    /// A round spot lying on the floor, z up.
+    pub fn spot(&mut self, cam: &Cam, p: V3, r: f32, c: Rgba, add: f32) {
+        let q = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0f32]];
+        let v = q.map(|s| cam.clip([p[0] + s[0] * r, p[1] + s[1] * r, p[2]]));
+        if v.iter().any(|x| x[3] < 0.1) { return }
+        self.quad(v, q, [pre(c, add); 4], [4.0, (r / cam.tan * H as f32 * 0.5 / v[0][3]).max(1.0)]);
+    }
     fn quad(&mut self, p: [[f32; 4]; 4], uv: [[f32; 2]; 4], c: [Rgba; 4], k: [f32; 2]) {
+        let k = [k[0] + 8.0 * self.behind as f32, k[1]];
         for i in [0, 1, 2, 2, 1, 3] { self.v.push(Vert { p: p[i], uv: uv[i], c: c[i], k }) }
     }
     fn seg(&mut self, a: [f32; 4], b: [f32; 4], w: f32, ca: Rgba, cb: Rgba) {
@@ -77,8 +104,27 @@ impl Batch {
         }
         self.seg(a, b, w, pre(ca, add), pre(cb, add));
     }
+    /// One unbroken line through the room: its pieces share their corners, so they neither overlap nor gap.
+    pub fn strip3(&mut self, cam: &Cam, p: &[(V3, Rgba)], w: f32, add: f32) {
+        let q: Vec<[f32; 4]> = p.iter().map(|x| cam.clip(x.0)).collect();
+        if q.len() < 2 || q.iter().any(|x| x[3] < 0.1) { return }
+        let sc: Vec<[f32; 2]> = q.iter().map(|q| [q[0] / q[3] * W as f32 * 0.5, q[1] / q[3] * H as f32 * 0.5]).collect();
+        let hw = w * 0.5 + 0.75;
+        let side: Vec<[[f32; 4]; 2]> = (0..q.len()).map(|i| {
+            let (a, b) = (sc[i.saturating_sub(1)], sc[(i + 1).min(q.len() - 1)]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let l = (dx * dx + dy * dy).sqrt().max(1e-4);
+            [-hw, hw].map(|s| [q[i][0] - dy / l * s * 2.0 / W as f32 * q[i][3], q[i][1] + dx / l * s * 2.0 / H as f32 * q[i][3], q[i][2], q[i][3]])
+        }).collect();
+        for i in 0..q.len() - 1 {
+            let (ca, cb) = (pre(p[i].1, add), pre(p[i + 1].1, add));
+            self.quad([side[i][0], side[i][1], side[i + 1][0], side[i + 1][1]], [[0.0, -1.0], [0.0, 1.0], [1.0, -1.0], [1.0, 1.0]], [ca, ca, cb, cb], [0.0, hw / 1.5]);
+        }
+    }
     pub fn poly3(&mut self, cam: &Cam, p: &[V3], w: f32, c: Rgba, add: f32) {
-        for s in p.windows(2) { self.line3(cam, s[0], s[1], w, c, c, add) }
+        // a line that passes close by the eye has to be clipped piece by piece
+        if p.iter().any(|x| cam.clip(*x)[3] < 0.1) { for s in p.windows(2) { self.line3(cam, s[0], s[1], w, c, c, add) } }
+        else { self.strip3(cam, &p.iter().map(|x| (*x, c)).collect::<Vec<_>>(), w, add) }
     }
     pub fn quad3(&mut self, cam: &Cam, p: [V3; 4], c: [Rgba; 4], add: f32) {
         let q = p.map(|x| cam.clip(x));
@@ -116,7 +162,10 @@ impl Batch {
     pub fn text(&mut self, f: &Fonts, face: usize, px: u32, x: f32, y: f32, track: f32, s: &str, c: Rgba) {
         let mut cx = x;
         let c = pre(c, 0.0);
+        let mut last = ' ';
         for ch in s.chars() {
+            cx += f.kern.get(&(face, px, last, ch)).unwrap_or(&0.0);
+            last = ch;
             let Some(g) = f.g.get(&(face, px, ch)) else { panic!("glyph {ch:?} at {px}px is not in the atlas") };
             if g.w > 0.0 {
                 let (x0, y0) = ((cx + g.dx).round(), (y - g.dy - g.h).round());
@@ -130,7 +179,7 @@ impl Batch {
 }
 
 struct Glyph { x: f32, y: f32, w: f32, h: f32, dx: f32, dy: f32, adv: f32 }
-pub struct Fonts { g: HashMap<(usize, u32, char), Glyph>, bits: Vec<u8> }
+pub struct Fonts { g: HashMap<(usize, u32, char), Glyph>, bits: Vec<u8>, kern: HashMap<(usize, u32, char, char), f32> }
 const AT: u32 = 2048;
 pub const REG: usize = 0;
 pub const MED: usize = 1;
@@ -145,13 +194,28 @@ impl Fonts {
         let raw = std::fs::read("/System/Library/Fonts/HelveticaNeue.ttc").unwrap();
         let faces: Vec<fontdue::Font> = (0..16).map_while(|i| fontdue::Font::from_bytes(raw.as_slice(), fontdue::FontSettings { collection_index: i, scale: 100.0, ..Default::default() }).ok()).collect();
         let use_ = [&faces[0], &faces[10], &faces[7]]; // Regular, Medium, Light: the file's own order
-        Self::bake(&use_, &[(REG, 18), (REG, 30), (MED, 18), (MED, 22), (MED, 26), (MED, 64), (LIGHT, 150)])
+        Self::bake(&use_, &[(REG, 18), (REG, 30), (MED, 18), (MED, 22), (MED, 26), (MED, 64), (LIGHT, 150), (REG, 24), (REG, 44), (MED, 30)])
+    }
+    /// The explainer's type: Avenir Next, Medium for notes, Demi Bold for sentences, Heavy (LIGHT's slot) for display.
+    pub fn explainer() -> Fonts {
+        let raw = std::fs::read("/System/Library/Fonts/Avenir Next.ttc").unwrap();
+        let face = |i| fontdue::Font::from_bytes(raw.as_slice(), fontdue::FontSettings { collection_index: i, scale: 150.0, ..Default::default() }).unwrap();
+        let use_ = [&face(5), &face(2), &face(8)]; // the file's own order
+        let sizes = [(REG, 24), (MED, 26), (MED, 30), (MED, 54), (LIGHT, 42), (LIGHT, 92), (LIGHT, 136)];
+        let mut f = Self::bake(&use_, &sizes);
+        for (fi, px) in sizes {
+            for a in (33u8..127).map(char::from) { for b in (33u8..127).map(char::from).chain(['\u{2019}']) {
+                if let Some(k) = use_[fi].horizontal_kern(a, b, px as f32) { if k != 0.0 { f.kern.insert((fi, px, a, b), k); } }
+            } }
+        }
+        eprintln!("{} kerning pairs", f.kern.len());
+        f
     }
     fn bake(use_: &[&fontdue::Font], sizes: &[(usize, u32)]) -> Fonts {
-        let mut f = Fonts { g: HashMap::new(), bits: vec![0; (AT * AT) as usize] };
+        let mut f = Fonts { g: HashMap::new(), bits: vec![0; (AT * AT) as usize], kern: HashMap::new() };
         let (mut x, mut y, mut row) = (1usize, 1usize, 0usize);
         for &(fi, px) in sizes {
-            for ch in (32u8..127).map(|c| c as char).chain(['\u{2013}', '\u{2192}', '\u{2019}', '\u{2212}']) {
+            for ch in (32u8..127).map(|c| c as char).chain(['\u{2013}', '\u{2192}', '\u{2019}', '\u{2212}', '\u{00d7}']) {
                 if use_[fi].lookup_glyph_index(ch) == 0 { continue }
                 let (m, b) = use_[fi].rasterize(ch, px as f32);
                 if x + m.width + 2 > AT as usize { x = 1; y += row + 2; row = 0 }
@@ -167,6 +231,7 @@ impl Fonts {
     pub fn has(&self, face: usize, px: u32, c: char) -> bool { self.g.contains_key(&(face, px, c)) }
     pub fn width(&self, face: usize, px: u32, track: f32, s: &str) -> f32 {
         s.chars().map(|c| self.g[&(face, px, c)].adv + track).sum::<f32>() - track
+            + s.chars().zip(s.chars().skip(1)).map(|(a, b)| self.kern.get(&(face, px, a, b)).unwrap_or(&0.0)).sum::<f32>()
     }
 }
 
@@ -193,8 +258,12 @@ pub struct Gpu {
 }
 const VB_MAX: u64 = 96 << 20;
 const MIPS: usize = if PANEL { 3 } else { 7 };
+/// Still views, 1920x1080: 8-bit sRGB pictures, and metres from the camera.
+#[derive(Default)]
+pub struct Plates { pub pics: Vec<Vec<u8>>, pub depths: Vec<Vec<f32>> }
 impl Gpu {
-    pub fn new(env: &[f32], fonts: &Fonts) -> Gpu {
+    pub fn new(env: &[f32], fonts: &Fonts) -> Gpu { Self::with(env, fonts, &Plates::default()) }
+    pub fn with(env: &[f32], fonts: &Fonts, set: &Plates) -> Gpu {
         let inst = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).expect("no GPU");
         let (dev, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_limits: ad.limits(), ..Default::default() }, None)).unwrap();
@@ -209,16 +278,29 @@ impl Gpu {
         q.write_buffer(&ebuf, 0, bytemuck::cast_slice(env));
         let atlas = mk(AT, AT, wgpu::TextureFormat::R8Unorm, wgpu::TextureUsages::COPY_DST);
         q.write_texture(atlas.as_image_copy(), &fonts.bits, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(AT), rows_per_image: None }, atlas.size());
+        let array = |n: usize, format, bytes: &dyn Fn(usize) -> Vec<u8>| {
+            let (w, h) = if n == 0 { (1, 1) } else { (W, H) };
+            let t = dev.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: n.max(1) as u32 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[] });
+            for i in 0..n {
+                let to = wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: 0, z: i as u32 }, aspect: wgpu::TextureAspect::All };
+                q.write_texture(to, &bytes(i), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(W * 4), rows_per_image: Some(H) }, wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 });
+            }
+            t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
+        };
+        let pics = array(set.pics.len(), wgpu::TextureFormat::Rgba8UnormSrgb, &|i| set.pics[i].clone());
+        let depths = array(set.depths.len(), wgpu::TextureFormat::R32Float, &|i| bytemuck::cast_slice(&set.depths[i]).to_vec());
         let smp = dev.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
         let vis = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let te = |b| wgpu::BindGroupLayoutEntry { binding: b, visibility: vis, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None };
+        let ta = |b, filterable| wgpu::BindGroupLayoutEntry { binding: b, visibility: vis, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }, count: None };
         let be = |b, ty| wgpu::BindGroupLayoutEntry { binding: b, visibility: vis, ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None }, count: None };
-        let l0 = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[be(0, wgpu::BufferBindingType::Uniform), be(1, wgpu::BufferBindingType::Storage { read_only: true }), te(2), wgpu::BindGroupLayoutEntry { binding: 3, visibility: vis, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None }] });
+        let l0 = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[be(0, wgpu::BufferBindingType::Uniform), be(1, wgpu::BufferBindingType::Storage { read_only: true }), te(2), wgpu::BindGroupLayoutEntry { binding: 3, visibility: vis, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None }, ta(4, true), ta(5, false)] });
         let l1 = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[te(0), te(1)] });
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let bg = dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &l0, entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: ebuf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&view(&atlas)) }, wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&smp) }] });
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&view(&atlas)) }, wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&smp) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&pics) }, wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&depths) }] });
         let hdr = view(&mk(W, H, hf, none));
         let mips: Vec<_> = (1..=MIPS).map(|i| view(&mk(W >> i, H >> i, hf, none))).collect();
         let pair = |a: &wgpu::TextureView, b: &wgpu::TextureView| dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &l1, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(a) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(b) }] });
@@ -260,7 +342,7 @@ impl Gpu {
         let mut e = self.dev.create_command_encoder(&Default::default());
         let ov = self.out.create_view(&Default::default());
         let mut pass = |view: &wgpu::TextureView, clear: bool, f: &mut dyn FnMut(&mut wgpu::RenderPass)| {
-            let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, resolve_target: None, ops: wgpu::Operations { load: if clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store } })], ..Default::default() });
+            let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, resolve_target: None, ops: wgpu::Operations { load: if clear { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store } })], ..Default::default() });
             p.set_bind_group(0, &self.bg, &[]);
             f(&mut p);
         };

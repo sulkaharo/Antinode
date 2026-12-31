@@ -104,7 +104,7 @@ pub fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
-fn mtof(m: f32) -> f32 { 440.0 * 2f32.powf((m - 69.0) / 12.0) }
+pub fn mtof(m: f32) -> f32 { 440.0 * 2f32.powf((m - 69.0) / 12.0) }
 
 pub struct Rng(u32);
 impl Rng {
@@ -115,14 +115,14 @@ impl Rng {
         self.0 ^= self.0 << 5;
         self.0 as f32 / u32::MAX as f32
     }
-    fn n(&mut self) -> f32 { self.f() * 2.0 - 1.0 }
+    pub fn n(&mut self) -> f32 { self.f() * 2.0 - 1.0 }
 }
 
 /// Trapezoidal state-variable filter; returns (low, band, high).
 #[derive(Default, Clone, Copy)]
-struct Svf { a: f32, b: f32 }
+pub struct Svf { a: f32, b: f32 }
 impl Svf {
-    fn run(&mut self, x: f32, fc: f32, q: f32) -> (f32, f32, f32) {
+    pub fn run(&mut self, x: f32, fc: f32, q: f32) -> (f32, f32, f32) {
         let g = (PI * (fc / SR as f32).min(0.45)).tan();
         let k = 1.0 / q;
         let a1 = 1.0 / (1.0 + g * (g + k));
@@ -135,7 +135,7 @@ impl Svf {
     }
 }
 
-fn saw(ph: f32, dt: f32) -> f32 {
+pub fn saw(ph: f32, dt: f32) -> f32 {
     // PolyBLEP: the plain ramp aliases audibly on the pads.
     let mut v = 2.0 * ph - 1.0;
     if ph < dt { let x = ph / dt; v -= x + x - x * x - 1.0 }

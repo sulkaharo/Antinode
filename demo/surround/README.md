@@ -45,3 +45,25 @@ The room view became the display's ROOM mode (`linux/display-room.c`). `pi-bench
 used on the way: `roombench.c` times the drawing off screen, `ab.sh` alternates it with rest while
 reading the audio counters, `try-panel.sh` runs this checkout's display on the real panel from RAM
 and hands it back, and `fake-feed.py` stands in for the service with every speaker driven.
+
+## The room correction explainer
+
+`src/explain.rs` and `src/explain_sound.rs` make a second film, 9 min 30 s, for people who have never
+heard of room correction. Caption times come from word counts (`SCRIPT`, `hold`), so a new line cannot
+go by too fast. The curves, decay times and room sound come from a real three-seat capture run through
+`design_profile`; the "after" is calculated, not measured again. The eight notes are ones this room
+changes a lot. The bright and dark floor, the car, the tuning rounds, the seven speakers' own responses
+and the subwoofer handover are simulations.
+
+`studio.py` builds the living room in Blender and renders each camera view once, as a still with its
+depth. The film draws the sound and the people over those stills, and the depth lets the furniture hide
+them. The people are clear glass figures in a T-shirt and trousers, on a real body's surface: `body.py`
+made `src/skin.bin` from the male body in Blender's Human Base Meshes bundle v1.4.1 (CC0), and
+`src/body.rs` poses it.
+
+    MIC_CAL=cal.txt python room_data.py WORK SEAT1.npz SEAT2.npz SEAT3.npz
+    for v in title voice curtain claps leave one walk dusk two mic pair chain sur sur2; do
+        blender -b -P studio.py -- WORK/set $v 1920 100; done   # about 9 minutes
+    ./explain.sh target/release/surround-film WORK OUT.mp4      # about 4 minutes
+
+Keep WORK out of the repository: it holds a measurement of somebody's home.
