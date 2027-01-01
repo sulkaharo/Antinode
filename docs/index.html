@@ -109,6 +109,22 @@
     .facts { list-style: none; margin: 0 0 24px; padding: 0; font-size: 15px; color: var(--muted); }
     .facts li { margin: 8px 0; padding-left: 16px; border-left: 2px solid var(--brass); }
     .facts strong { color: var(--text); }
+    .video-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #090a0c;
+    }
+    .video-frame iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
     @media (max-width: 900px) { .hero-main { grid-template-columns: minmax(0, 1fr); } }
     @media (max-width: 760px) { .hero { padding: 24px 18px; } }
   </style>
@@ -161,6 +177,23 @@
         <code>curl -fsSL https://raw.githubusercontent.com/sulkaharo/Antinode/main/linux/install-pi.sh | bash</code>
       </div>
     </div>
+
+    <section id="how-it-works">
+      <h2>How room correction works</h2>
+      <figure>
+        <div class="video-frame">
+          <iframe
+            src="https://www.youtube-nocookie.com/embed/9yl6jpDeHQQ"
+            title="Why music sounds different in every room, and how Antinode corrects for yours"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            referrerpolicy="strict-origin-when-cross-origin"
+            allowfullscreen
+            loading="lazy"
+          ></iframe>
+        </div>
+        <figcaption><strong>Why music sounds different in every room, and how Antinode corrects for yours.</strong> Standing waves, phase, booming bass, multi-seat measurement, and before/after listening from a real living room — headphones help.</figcaption>
+      </figure>
+    </section>
 
     <section>
       <h2>On the 7-inch touch screen</h2>

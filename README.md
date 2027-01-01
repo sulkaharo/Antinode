@@ -17,6 +17,13 @@ flatten peaks), and **mode-classified low-frequency control** that identifies ho
 loudspeaker couples to each room mode and drives them so the worst modes are not
 excited in the first place — rather than fitting a set of measured seats.
 
+### Watch: How room correction works
+
+[![Why music sounds different in every room, and how Antinode corrects for yours](https://img.youtube.com/vi/9yl6jpDeHQQ/maxresdefault.jpg)](https://youtu.be/9yl6jpDeHQQ)
+
+*9-minute visual explainer — standing waves, phase, booming bass, multi-seat measurement, and
+before/after listening from a real living room (headphones help).*
+
 ![The appliance's screen, COMPACT mode](docs/screens/panel-compact.png)
 
 *The appliance's own screen, captured from its framebuffer: what is playing and through what on
