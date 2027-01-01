@@ -3,100 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Antinode — Mixed-Phase Room Correction &amp; Raspberry Pi Appliance</title>
-  <meta name="description" content="DIY mixed-phase room correction at 0 ms filter latency, running on a Raspberry Pi 5 appliance with CamillaDSP, 7-inch touch display, and browser Studio UI." />
+  <title>Antinode — Open-Source 7.1 Room Correction on a Raspberry Pi</title>
+  <meta name="description" content="Antinode is an open-source Raspberry Pi 5 appliance that corrects your speakers for your room, from stereo up to 7.1 surround, with low latency for TV and films." />
+  <link rel="stylesheet" href="site.css" />
   <style>
-    :root {
-      --bg: #0c0d0f;
-      --panel: #14161a;
-      --panel-2: #0f1114;
-      --border: #23262d;
-      --border-hi: #343841;
-      --text: #eceae4;
-      --muted: #9a9ea8;
-      --dim: #666a73;
-      --brass: #d4a359;
-      --brass-hi: #e6bc78;
-      --blue: #7aa2d4;
-      --green: #4ade80;
-    }
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-      line-height: 1.6;
-      -webkit-font-smoothing: antialiased;
-    }
-    a { color: var(--brass-hi); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    code, pre, .mono {
-      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    }
-    header {
-      position: sticky;
-      top: 0;
-      z-index: 40;
-      background: rgba(17, 19, 22, 0.94);
-      backdrop-filter: blur(10px);
-      border-bottom: 1px solid var(--border);
-    }
-    .nav {
-      max-width: 1080px;
-      margin: 0 auto;
-      padding: 0 24px;
-      height: 58px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      color: var(--text);
-      font-weight: 600;
-      letter-spacing: 0.16em;
-      font-size: 13px;
-      text-decoration: none;
-    }
     .brand:hover { text-decoration: none; }
-    .brand img { height: 26px; width: auto; }
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 20px;
-      font-size: 12px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-    }
-    .nav-links a { color: var(--muted); }
-    .nav-links a:hover, .nav-links a.active { color: var(--brass-hi); text-decoration: none; }
-    .container {
-      max-width: 1080px;
-      margin: 0 auto;
-      padding: 40px 24px 80px;
-    }
     .hero {
       background: linear-gradient(180deg, #17191e 0%, #111317 100%);
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 40px 36px;
       box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
-    }
-    .badge {
-      display: inline-block;
-      padding: 4px 10px;
-      border-radius: 4px;
-      background: rgba(212, 163, 89, 0.1);
-      border: 1px solid rgba(212, 163, 89, 0.35);
-      color: var(--brass-hi);
-      font-size: 11px;
-      letter-spacing: 0.16em;
-      text-transform: uppercase;
     }
     h1 {
       margin: 16px 0 12px;
@@ -181,40 +98,19 @@
       font-size: 13.5px;
       color: var(--muted);
     }
-    .screens {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      gap: 16px;
-    }
-    figure {
-      margin: 0;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      overflow: hidden;
-    }
-    figure img {
-      display: block;
-      width: 100%;
-      height: auto;
-    }
-    figcaption {
-      padding: 10px 14px;
-      font-size: 12px;
-      color: var(--muted);
-      border-top: 1px solid var(--border);
-    }
-    footer {
-      margin-top: 64px;
-      padding-top: 24px;
-      border-top: 1px solid var(--border);
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 12px;
-      font-size: 12px;
-      color: var(--dim);
-    }
+    .screens { display: grid; gap: 44px; }
+    .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 32px 24px; }
+    figure { margin: 0; }
+    figcaption { margin-top: 14px; max-width: 820px; font-size: 15px; color: var(--muted); }
+    figcaption strong { color: var(--text); }
+    .hero-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 36px; align-items: center; margin-bottom: 28px; }
+    .hero-main .cta-row { margin-bottom: 0; }
+    .hero-main figcaption { margin-top: 10px; font-size: 13px; }
+    .facts { list-style: none; margin: 0 0 24px; padding: 0; font-size: 15px; color: var(--muted); }
+    .facts li { margin: 8px 0; padding-left: 16px; border-left: 2px solid var(--brass); }
+    .facts strong { color: var(--text); }
+    @media (max-width: 900px) { .hero-main { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 760px) { .hero { padding: 24px 18px; } }
   </style>
 </head>
 <body>
@@ -225,9 +121,9 @@
       </a>
       <div class="nav-links">
         <a class="active" href="index.html">Overview</a>
+        <a href="user-guide.html">User Guide</a>
+        <a href="hardware.html">Hardware</a>
         <a href="algorithm.html">Algorithm</a>
-        <a href="https://github.com/sulkaharo/Antinode/blob/main/docs/user-guide.md">User Guide</a>
-        <a href="https://github.com/sulkaharo/Antinode/blob/main/docs/hardware.md">Hardware</a>
         <a href="https://github.com/sulkaharo/Antinode">GitHub</a>
       </div>
     </nav>
@@ -235,18 +131,30 @@
 
   <main class="container">
     <div class="hero">
-      <span class="badge mono">Open-Source · CamillaDSP · 0 ms Filter Latency</span>
-      <h1>Mixed-Phase Room Correction &amp; Raspberry Pi Appliance</h1>
-      <p class="lead">
-        Measure your room with a calibrated USB microphone, tame modal ringing and spatial room
-        modes with psychoacoustically regularised DSP, and play up to 8 corrected channels around
-        the clock on a Raspberry Pi 5 at ~16–20 ms end-to-end latency.
-      </p>
-      <div class="cta-row">
-        <a class="btn btn-primary" href="algorithm.html">Read the Algorithm Deep-Dive →</a>
-        <a class="btn" href="https://github.com/sulkaharo/Antinode/blob/main/docs/user-guide.md">User Guide</a>
-        <a class="btn" href="https://github.com/sulkaharo/Antinode/blob/main/docs/hardware.md">Hardware Guide</a>
-        <a class="btn" href="https://github.com/sulkaharo/Antinode">View on GitHub</a>
+      <div class="hero-main">
+        <div>
+          <span class="badge mono">Build it yourself</span>
+          <h1>An open-source Raspberry&nbsp;Pi appliance for 7.1&nbsp;room correction</h1>
+          <p class="lead">
+            Antinode sits between your sources and
+            your amplifier, measures your room with a USB microphone, and corrects every speaker and
+            subwoofer for the place you listen in.
+          </p>
+          <ul class="facts">
+            <li><strong>2.0 to 7.1.</strong> Eight corrected outputs, with bass management for a subwoofer.</li>
+            <li><strong>Safe for TV and films.</strong> About 16–20 ms from HDMI audio in to speakers out.</li>
+            <li><strong>Everything plays through it.</strong> HDMI, optical, AirPlay, Bluetooth and UPnP.</li>
+          </ul>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="user-guide.html">Build your own →</a>
+            <a class="btn" href="hardware.html">Parts List</a>
+            <a class="btn" href="algorithm.html">How It Works</a>
+          </div>
+        </div>
+        <figure>
+          <a class="shot" href="screens/appliance.jpg"><img src="screens/appliance.jpg" width="1280" height="960" alt="The Antinode appliance: a 7-inch touch screen on a stand, showing meters, spectrum and the 7.1 profile in use" /></a>
+          <figcaption>The appliance in use, with its 7-inch touch screen.</figcaption>
+        </figure>
       </div>
       <div class="install-box">
         <div class="install-label mono">1-Line Raspberry Pi OS Lite (64-bit) Installer</div>
@@ -255,7 +163,65 @@
     </div>
 
     <section>
-      <h2>Beyond Ordinary Magnitude EQ</h2>
+      <h2>On the 7-inch touch screen</h2>
+      <div class="screens">
+        <figure>
+          <a class="shot" href="screens/panel-compact.png"><img src="screens/panel-compact.png" width="1280" height="720" loading="lazy" alt="The appliance&#39;s 7-inch touch screen, COMPACT view" /></a>
+          <figcaption><strong>COMPACT.</strong> What is playing and through what on the left, the meters and four live analysers on the right.</figcaption>
+        </figure>
+        <figure>
+          <a class="shot" href="screens/panel-room.png"><img src="screens/panel-room.png" width="1280" height="720" loading="lazy" alt="Touch screen, ROOM view" /></a>
+          <figcaption><strong>ROOM.</strong> The room in 3D: each speaker is a column of bands at its own output level, sending ripples across the floor.</figcaption>
+        </figure>
+        <figure>
+          <a class="shot" href="screens/panel-lab.png"><img src="screens/panel-lab.png" width="1280" height="720" loading="lazy" alt="Touch screen, LAB view" /></a>
+          <figcaption><strong>LAB.</strong> Live spectrum, waterfall, spectrogram and goniometer, with slim meters.</figcaption>
+        </figure>
+        <figure>
+          <a class="shot" href="screens/panel-haze.png"><img src="screens/panel-haze.png" width="1280" height="720" loading="lazy" alt="Touch screen, HAZE view" /></a>
+          <figcaption><strong>HAZE.</strong> Each channel's spectrum as a wedge, bass at the centre and treble at the edge.</figcaption>
+        </figure>
+        <div class="pair">
+        <figure>
+          <a class="shot" href="screens/panel-stage.png"><img src="screens/panel-stage.png" width="1280" height="720" loading="lazy" alt="Touch screen, STAGE view" /></a>
+          <figcaption><strong>STAGE.</strong> The room from above, every speaker lit by its own output level.</figcaption>
+        </figure>
+        <figure>
+          <a class="shot" href="screens/panel-bridge.png"><img src="screens/panel-bridge.png" width="1280" height="720" loading="lazy" alt="Touch screen, BRIDGE view" /></a>
+          <figcaption><strong>BRIDGE.</strong> Two analog VU meters, input and output, readable across the room.</figcaption>
+        </figure>
+        <figure>
+          <a class="shot" href="screens/panel-nowplaying.png"><img src="screens/panel-nowplaying.png" width="1280" height="720" loading="lazy" alt="Touch screen, NOW PLAYING view" /></a>
+          <figcaption><strong>NOW PLAYING.</strong> The source, the profile, the speakers in use and the volume.</figcaption>
+        </figure>
+        <figure>
+          <a class="shot" href="screens/panel-spotlight.png"><img src="screens/panel-spotlight.png" width="1280" height="720" loading="lazy" alt="Touch screen, SPOTLIGHT view" /></a>
+          <figcaption><strong>SPOTLIGHT.</strong> Any one analyser, full screen.</figcaption>
+        </figure>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Studio, in any browser</h2>
+      <div class="screens">
+        <figure>
+          <a class="shot" href="screens/ui-playback.png"><img src="screens/ui-playback.png" width="1024" height="667" loading="lazy" alt="Antinode Studio, Playback view" /></a>
+          <figcaption><strong>Playback.</strong> Numbered filter slots, corrected or bypass at a click, and a master fader that follows the physical volume knob. Served by the appliance to any browser at <code>http://antinode.local</code>.</figcaption>
+        </figure>
+        <figure>
+          <a class="shot" href="screens/ui-setup.png"><img src="screens/ui-setup.png" width="1024" height="667" loading="lazy" alt="Antinode Studio, System Setup patchbay" /></a>
+          <figcaption><strong>System Setup.</strong> Patch inputs to speakers to DAC outputs, pick a layout from 2.0 to 7.1, and set crossover, trim and delay for each channel.</figcaption>
+        </figure>
+        <figure>
+          <a class="shot" href="screens/ui-calibrate.png"><img src="screens/ui-calibrate.png" width="1024" height="698" loading="lazy" alt="Antinode Studio, Calibrate view with Room Diagnosis" /></a>
+          <figcaption><strong>Calibrate.</strong> Measure from the browser with a calibrated USB microphone, compare seats, and read what each finding in the Room Diagnosis means and what to do about it.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>How it goes beyond ordinary EQ</h2>
       <div class="grid">
         <div class="card">
           <h3>Common-Pole Modal Decay</h3>
@@ -276,31 +242,9 @@
       </div>
     </section>
 
-    <section>
-      <h2>Studio Web UI &amp; 7-Inch Touch Screen</h2>
-      <div class="screens">
-        <figure>
-          <img src="screens/panel-compact.png" alt="Antinode 7-inch touch display COMPACT view" />
-          <figcaption>7-inch Touch Display 2 — native 60 fps DRM/KMS + OpenGL ES renderer (COMPACT view).</figcaption>
-        </figure>
-        <figure>
-          <img src="screens/ui-playback.png" alt="Antinode Studio Web UI Playback" />
-          <figcaption>Studio Web UI served directly from <code>http://antinode.local</code> — Playback &amp; Real-Time Analyzer.</figcaption>
-        </figure>
-        <figure>
-          <img src="screens/ui-setup.png" alt="Antinode Visual Patchbay" />
-          <figcaption>Visual Node Patchbay — 7.1 + Phantom Center, LR4 crossovers, and RASPIAUDIO 8xIN+8xOUT mapping.</figcaption>
-        </figure>
-        <figure>
-          <img src="screens/ui-calibrate.png" alt="Antinode Calibrate and Room Diagnosis" />
-          <figcaption>Browser-based USB mic room capture, multi-seat response plots, and interactive Room Diagnosis.</figcaption>
-        </figure>
-      </div>
-    </section>
-
     <footer>
       <span>Antinode — Apache-2.0 Open Source · Built on published acoustic &amp; DSP literature</span>
-      <span><a href="algorithm.html">Algorithm Reference</a> · <a href="https://github.com/sulkaharo/Antinode">github.com/sulkaharo/Antinode</a></span>
+      <span><a href="algorithm.html">Algorithm Reference</a> · <a href="user-guide.html">User Guide</a> · <a href="https://github.com/sulkaharo/Antinode">github.com/sulkaharo/Antinode</a></span>
     </footer>
   </main>
 </body>

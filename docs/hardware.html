@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<!-- Made by scripts/gen-site.py from docs/hardware.md. Edit that file. fingerprint:0d0a259157ce7562 -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hardware Guide — Antinode</title>
+  <meta name="description" content="Parts list, wiring, boot configuration and latency notes for the Antinode Raspberry Pi appliance." />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <header>
+    <nav class="nav">
+      <a class="brand" href="index.html">
+        <img src="antinode-logo.svg" alt="Antinode" />
+      </a>
+      <div class="nav-links">
+        <a href="index.html">Overview</a>
+        <a href="user-guide.html">User Guide</a>
+        <a class="active" href="hardware.html">Hardware</a>
+        <a href="algorithm.html">Algorithm</a>
+        <a href="https://github.com/sulkaharo/Antinode">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container">
+    <h1>Appliance Hardware Guide</h1>
+    <nav class="contents" aria-label="On this page">
+      <a href="#bill-of-materials">Bill of Materials</a>
+      <a href="#signal-flow-analog-direct">Signal Flow ("Analog Direct")</a>
+      <a href="#wiring--channel-order">Wiring &amp; Channel Order</a>
+      <a href="#raspberry-pi-os--automatic-provisioning">Raspberry Pi OS &amp; Automatic Provisioning</a>
+      <a href="#analog-direct--buffer-floor-managed-automatically">Analog Direct &amp; Buffer Floor (Managed Automatically)</a>
+      <a href="#touch-display-2">Touch Display 2</a>
+      <a href="#optional-toslink-optical--pico-input">Optional: TOSLINK Optical / Pico Input</a>
+    </nav>
+    <article class="guide">
+<p>Antinode runs either on a desktop computer or as a dedicated headless Raspberry Pi appliance that sits in your rack, plays continuously, and resumes on boot.</p>
+<p>This document describes the <strong>recommended reference build</strong>: a Raspberry Pi 5 with a <strong><a href="https://raspiaudio.com/product/8xin8xout/">RASPIAUDIO 8xIN + 8xOUT</a></strong> 8-in/8-out audio HAT, a 7-inch Touch Display 2, and a 7.1 HDMI audio extractor. It delivers eight channels of mixed-phase room correction at <strong>~16–20 ms end-to-end latency</strong> with zero soldering and no TV lip-sync lag.</p>
+<hr />
+<h2 id="bill-of-materials">Bill of Materials</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Recommended part</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Computer</td>
+<td><strong>Raspberry Pi 5</strong> (4 GB or 8 GB) + official 27 W USB-C PSU + active cooler</td>
+<td>Runs CamillaDSP, <code>antinode-remote</code>, AirPlay/BT/UPnP, and the display</td>
+</tr>
+<tr>
+<td>8-in / 8-out audio</td>
+<td><strong><a href="https://raspiaudio.com/product/8xin8xout/">RASPIAUDIO 8xIN + 8xOUT</a></strong> HAT</td>
+<td>8 analog outputs + 8 analog inputs sharing <strong>one crystal clock</strong> (uses the Linux <code>hifiberry-dac8x</code> driver via its onboard HAT EEPROM, appearing as <code>hw:sndrpihifiberry</code>)</td>
+</tr>
+<tr>
+<td>Display</td>
+<td><strong>Raspberry Pi Touch Display 2</strong> (7", DSI)</td>
+<td>Native 60 fps DRM/KMS + OpenGL ES meters and analysers (no X11/Wayland)</td>
+</tr>
+<tr>
+<td>Enclosure / stand</td>
+<td><strong><a href="https://kksb-cases.com/collections/raspberry-pi/products/kksb-display-stand-for-raspberry-pi-5-touch-display-v2-with-case-for-hats">KKSB Display Stand for Pi 5 + Touch Display 2 (HAT Case)</a></strong></td>
+<td>Houses the Pi 5, RASPIAUDIO 8xIN+8xOUT HAT, and 7" touch screen in one tidy desktop/rack unit</td>
+</tr>
+<tr>
+<td>TV / movie input</td>
+<td><strong>7.1 HDMI audio extractor</strong> (between Apple TV / source and TV, LPCM → 8× analog)</td>
+<td>Sits <em>before</em> the TV so audio bypasses the TV's ~165 ms optical delay</td>
+</tr>
+<tr>
+<td>Amplification</td>
+<td>Any multi-channel power amp or used AVR with analog multi-channel inputs (e.g. a <strong>used ~40 € Onkyo surround amp</strong>)</td>
+<td>Drives the corrected speakers directly from the 8xOUT analog outputs</td>
+</tr>
+<tr>
+<td>Volume knob <em>(optional)</em></td>
+<td>USB HID rotary encoder (e.g. generic media-key dial)</td>
+<td>Hardware master volume; tracked live by desktop, web remote, and display</td>
+</tr>
+<tr>
+<td>Measurement mic</td>
+<td><strong>miniDSP UMIK-1</strong> (or any calibrated USB mic + <code>.txt</code> cal file)</td>
+<td>Plugged directly into the Pi (or your Mac/PC) during calibration; not needed for daily playback</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="signal-flow-analog-direct">Signal Flow ("Analog Direct")</h2>
+<pre class="text"><code>HDMI source (Apple TV / console / Blu-ray)
+   │
+   ▼
+7.1 HDMI Audio Extractor ──► HDMI out ──► TV (picture)
+   │
+   │  8× analog channels (FL, FR, C, LFE, RL, RR, SL, SR)
+   ▼
+RASPIAUDIO 8xIN  (hw:sndrpihifiberry capture, 8 ch @ 48 kHz S32_LE)
+   │
+   │  Same crystal clock as 8xOUT — zero resampling, zero drift servo
+   ▼
+antinode-tee ──(non-blocking tap)──► bus ──► live spectrum &amp; 7&quot; display
+   │  (stdin pipe)
+   ▼
+CamillaDSP  (CAP modal biquads → FIR/parallel correction → crossovers → trims &amp; delays)
+   │
+   ▼
+RASPIAUDIO 8xOUT  (hw:sndrpihifiberry playback, 8 ch @ 48 kHz S32_LE)
+   │
+   ▼
+Power amplifiers / active speakers + subwoofer</code></pre>
+<h3 id="why-the-hdmi-extractor--raspiaudio-8xin-beats-tv-optical-toslink">Why the HDMI extractor + RASPIAUDIO 8xIN beats TV optical (TOSLINK)</h3>
+<ol type="1">
+<li><strong>Lip sync</strong>: Measured on the reference TV (<code>scripts/tv-delay.py</code>), the TV's optical output lags the HDMI source by <strong>165 ms</strong> before the Pi even sees a sample. Taking 7.1 analog audio out of an HDMI extractor <em>before</em> the TV removes the TV from the audio chain entirely, dropping total appliance latency to <strong>~16–20 ms</strong>.</li>
+<li><strong>Single clock domain</strong>: Because the 8xIN and 8xOUT share the Pi 5's I2S/TDM clock, CamillaDSP runs with <code>enable_rate_adjust: false</code> and no resampler. There is no clock drift to chase.</li>
+<li><strong>Full 7.1 uncompressed LPCM</strong>: Works with 2.0, 5.1, and 7.1 LPCM directly, without AC-3/DTS bitstream decoding or custom PIO hardware.</li>
+<li><strong>Zero soldering</strong>: Standard 3.5 mm / RCA interconnects between the extractor, 8xIN, and 8xOUT.</li>
+</ol>
+<p>Streaming inputs (<strong>AirPlay</strong>, <strong>Bluetooth A2DP</strong>, <strong>UPnP/DLNA</strong>) still run on the same Pi through the <code>antinode-tee</code> loopback bus (<code>src/corrector/feeder.py</code>, <code>src/corrector/arbiter.py</code>) and switch automatically when you cast music.</p>
+<hr />
+<h2 id="wiring--channel-order">Wiring &amp; Channel Order</h2>
+<p>The RASPIAUDIO 8xIN + 8xOUT exposes four 3.5 mm stereo jacks for input and four for output (8 channels total in each direction), mapped in standard <strong>SMPTE/WAV order</strong>:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Jack</th>
+<th>Channels</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Jack 1</td>
+<td><code>0</code> / <code>1</code></td>
+<td>Front Left (<code>FL</code>) / Front Right (<code>FR</code>)</td>
+</tr>
+<tr>
+<td>Jack 2</td>
+<td><code>2</code> / <code>3</code></td>
+<td>Center (<code>C</code>) / Subwoofer (<code>LFE</code> / <code>SUB</code>)</td>
+</tr>
+<tr>
+<td>Jack 3</td>
+<td><code>4</code> / <code>5</code></td>
+<td>Rear Left (<code>RL</code>) / Rear Right (<code>RR</code>)</td>
+</tr>
+<tr>
+<td>Jack 4</td>
+<td><code>6</code> / <code>7</code></td>
+<td>Side Left (<code>SL</code>) / Side Right (<code>SR</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>Shared-DAI rule (important):</strong> On the 8xIN + 8xOUT HAT, capture and playback share four stereo I2S data lines. Whichever direction opens first pins the channel count and sample format for both, and only even channel counts open. Antinode enforces matching <code>8 ch @ 48000 Hz S32_LE</code> on both ends in <code>src/corrector/direct.py</code>.</p>
+</blockquote>
+<hr />
+<h2 id="raspberry-pi-os--automatic-provisioning">Raspberry Pi OS &amp; Automatic Provisioning</h2>
+<p>Start with 64-bit Raspberry Pi OS Lite (Bookworm or newer) on the Pi 5, then run the 1-line installer:</p>
+<pre class="bash"><code>curl -fsSL https://raw.githubusercontent.com/sulkaharo/Antinode/main/linux/install-pi.sh | bash</code></pre>
+<p>Then reboot once (<code>sudo reboot</code>). You do <strong>not</strong> need to hand-edit <code>/boot/firmware/config.txt</code>, <code>cmdline.txt</code>, or <code>~/.corrector/mode.json</code> — the installer and Antinode manage them automatically:</p>
+<ul>
+<li><strong>Boot &amp; display config</strong> (<code>/boot/firmware/config.txt</code>): automatically ensures <code>dtparam=audio=on</code>, <code>display_auto_detect=1</code>, <code>dtoverlay=vc4-kms-v3d</code>, <code>dtoverlay=nospi10</code> (Pi 5), and <code>dtoverlay=hifiberry-dac8x</code> when a RASPIAUDIO 8xIN+8xOUT (or HiFiBerry DAC8x) HAT is detected (or pass <code>ANTINODE_HAT=dac8x</code>). Note that the RASPIAUDIO 8xIN+8xOUT also auto-loads its driver via its onboard HAT EEPROM.</li>
+<li><strong>Real-time audio tuning</strong>: reserves CPU cores 2–3 (<code>isolcpus=2,3 irqaffinity=0,1</code>), enables <code>threadirqs</code>, moves <code>journald</code> to RAM, and sets the performance governor via <code>antinode-rt.service</code>.</li>
+<li><strong>Services installed &amp; enabled automatically</strong>:
+<ul>
+<li><code>antinode-remote.service</code> — Studio Web UI (port 80 / 8080), HTTP control/measurement API, CamillaDSP supervisor, volume knob, Home Assistant MQTT bridge</li>
+<li><code>antinode-tee.service</code> — Single-reader loopback fan-out (<code>linux/antinode-tee.c</code>) for streaming inputs + live meters</li>
+<li><code>antinode-display.service</code> — 60 fps DRM/KMS + OpenGL ES Touch Display 2 renderer (installed automatically when a display is present)</li>
+<li><code>antinode-bluealsa-aplay.service</code> &amp; <code>antinode-btagent.service</code> — Bluetooth A2DP sink</li>
+<li><code>antinode-upnp.service</code> — UPnP/DLNA renderer</li>
+<li><code>shairport-sync</code> — AirPlay receiver</li>
+</ul></li>
+</ul>
+<hr />
+<h2 id="analog-direct--buffer-floor-managed-automatically">Analog Direct &amp; Buffer Floor (Managed Automatically)</h2>
+<p>When you select the RASPIAUDIO 8xIN + 8xOUT (which appears in ALSA as <code>hw:sndrpihifiberry</code> / <code>HiFiBerry DAC8xADC8x</code>) or any shared-crystal full-duplex card as both your Capture Input and Playback Device in <strong>System Setup</strong> and click <strong>Save &amp; Apply</strong>, Antinode automatically enables <strong>Analog Direct</strong> mode and enforces the hardware buffer floor:</p>
+<ul>
+<li><strong>Single-crystal direct path + live tap</strong>: <code>antinode-tee</code> pipes <code>hw:sndrpihifiberry</code> directly into CamillaDSP's <code>Stdin</code> (<code>enable_rate_adjust: false</code>, no resampler, zero extra loopback hops in the audio path) while writing a non-blocking copy to the bus so the 7-inch touch screen and Studio Web UI spectrum stay live at all times.</li>
+<li><strong>Buffer floor (<code>chunksize: 512</code>, <code>MIN_CHUNK = 512</code>)</strong>: Enforced in <code>src/corrector/direct.py</code>. On the Pi 5 RP1 DW-I2S bus with the DAC8x's four TDM stereo DACs, <code>chunksize</code> below <code>512</code> (<code>period_size &lt;= 128</code>) can slip channel slots on stream reopen — sending front audio to the rear speakers while ALSA and CamillaDSP counters still report zero xruns.</li>
+<li><strong>Optional automatic width-profile switching</strong>: You can optionally map stereo (<code>2.0</code>/<code>2.1</code>) vs. surround (<code>5.1</code>/<code>7.1</code>) programme widths to different profiles via <code>/api/mode</code> (persisted in <code>~/.corrector/mode.json</code>).</li>
+</ul>
+<hr />
+<h2 id="touch-display-2">Touch Display 2</h2>
+<p><code>antinode-display</code> renders straight to the 720×1280 portrait panel rotated to <strong>1280×720 landscape</strong> via DRM/KMS + OpenGL ES at 60 fps (~4–7% of one Pi 5 core), with no X11, Wayland, or browser. It is strictly read-only against the audio service so interacting with the screen can never alter playback.</p>
+<ul>
+<li><strong>Swipe</strong> to cycle modes: <code>COMPACT</code>, <code>BRIDGE</code>, <code>LAB</code>, <code>NOW PLAYING</code>, <code>SPOTLIGHT</code>, <code>STAGE</code>, <code>HAZE</code>.</li>
+<li><strong>Tap</strong> a panel in <code>COMPACT</code> to enlarge it in <code>SPOTLIGHT</code>.</li>
+<li><strong>Screenshot</strong>: <code>kill -USR1 $(pidof antinode-display)</code> writes <code>/dev/shm/antinode-display.ppm</code>.</li>
+</ul>
+<hr />
+<h2 id="optional-toslink-optical--pico-input">Optional: TOSLINK Optical / Pico Input</h2>
+<p>If you prefer an optical S/PDIF input instead of an HDMI audio extractor (or want the display's live spectrum/waterfall fed from the TV's optical copy while analog direct plays the speakers), see the standalone optical hardware notes:</p>
+<ul>
+<li><a href="toslink-hardware.html">TOSLINK Input</a> — RP1 PIO / Pico biphase-mark optical receiver</li>
+<li><a href="toslink-parts.html">TOSLINK Parts List</a> — Parts list for the optical receiver board</li>
+</ul>
+
+    </article>
+
+    <footer>
+      <span>Antinode — Mixed-Phase Room Correction</span>
+      <span><a href="index.html">← Back to Overview</a></span>
+    </footer>
+  </main>
+</body>
+</html>

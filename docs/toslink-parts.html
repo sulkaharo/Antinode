@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<!-- Made by scripts/gen-site.py from docs/toslink-parts.md. Edit that file. fingerprint:83975af157f9af5d -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TOSLINK Parts List — Antinode</title>
+  <meta name="description" content="What to buy for the Antinode optical input." />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <header>
+    <nav class="nav">
+      <a class="brand" href="index.html">
+        <img src="antinode-logo.svg" alt="Antinode" />
+      </a>
+      <div class="nav-links">
+        <a href="index.html">Overview</a>
+        <a href="user-guide.html">User Guide</a>
+        <a class="active" href="hardware.html">Hardware</a>
+        <a href="algorithm.html">Algorithm</a>
+        <a href="https://github.com/sulkaharo/Antinode">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container">
+    <h1>TOSLINK input: parts list for a clean build</h1>
+    <nav class="contents" aria-label="On this page">
+      <a href="#proven-necessary">Proven necessary</a>
+      <a href="#the-74hc14-optional-and-probably-leave-it-out">The 74HC14: optional, and probably leave it out</a>
+      <a href="#do-not-fit-these">Do NOT fit these</a>
+      <a href="#wiring">Wiring</a>
+      <a href="#bring-up-in-order">Bring-up, in order</a>
+      <a href="#the-full-bill-of-materials">The full bill of materials</a>
+      <a href="#the-box-and-the-measurement-that-decides-it">The box, and the measurement that decides it</a>
+      <a href="#the-pico-experiment-the-same-receiver-presented-over-usb">The Pico experiment: the same receiver, presented over USB</a>
+      <a href="#why-the-quantities-look-generous">Why the quantities look generous</a>
+      <a href="#what-still-needs-re-measuring-now-that-the-instrument-works">What still needs re-measuring, now that the instrument works</a>
+      <a href="#things-that-are-software-not-parts">Things that are software, not parts</a>
+    </nav>
+    <article class="guide">
+<p>For rebuilding the optical input properly, after the prototype proved the design on 2026-09-05. The circuit and layout are in <a href="toslink-hardware.html">TOSLINK Input</a>; this is what to buy and what to leave out.</p>
+<p>It covers three things now: the <strong>clean rebuild</strong> of the working board, a <strong>project box</strong> to put it in, and the parts for the <strong>Pico experiment</strong> — the same receiver presented to the Pi over USB instead of through its own PIO. The last two have their own sections below the bill of materials, because each has a way of going wrong that a table row cannot carry: the cheaper enclosure is 9 mm too short on the inside, and the Pico needs a data cable rather than the charge-only lead that looks identical.</p>
+<p><strong>Read this first, because it changes how to read every "not needed" below.</strong> The prototype grew a series resistor, a repositioned supply bypass and a plan for an inductor, all chasing a 5-13% glitch population that turned out to be <strong>fabricated by a kernel DMA bug</strong> (the rp1-pio driver read an empty FIFO six or seven times per request). With that fixed the signal is clean: 13 spurious runs in a 20 s capture against 31341 before.</p>
+<p><strong>But the A/B tests that dismissed those parts were run with that same broken instrument.</strong> The 101 ohm series resistor "changed nothing, 5.09% to 5.39%" -- both numbers were driver noise, so the test measured nothing whatsoever. The same goes for moving C1. Those conclusions are NOT established, they are merely unmeasured, and the difference matters when you are deciding what to put in a basket.</p>
+<p>What survives is what did not depend on the capture: <strong>C2 is necessary</strong> (proven by a pull test with <code>pinctrl</code>, which the DMA bug could not touch), and the 74HC14 pin 5/6 error was a real fault.</p>
+<p>So the rule for this list is the cheap one: <strong>buy it unless we are certain it is useless.</strong> Nothing here is certain enough to skip at these prices.</p>
+<hr />
+<h2 id="proven-necessary">Proven necessary</h2>
+<p>Everything here was measured on the bench, and the board does not work without it.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Ref</th>
+<th>Part</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>J1</strong></td>
+<td>Cliff <strong>ORJ-8</strong> optical receiver, <code>FCR684208R</code></td>
+<td>Partco SKU <code>TORX-ORJ8</code>. 2.7-5.5 V, 16 Mbps, TTL output.</td>
+</tr>
+<tr>
+<td><strong>C1</strong></td>
+<td>100 nF ceramic (<code>104</code>)</td>
+<td>Supply bypass, J1 Vcc to GND. Datasheet says <strong>within 7 mm</strong> of the lead frame.</td>
+</tr>
+<tr>
+<td><strong>C2</strong></td>
+<td><strong>33 pF ceramic</strong> (<code>330</code>; 22-47 pF all fine)</td>
+<td>J1 Vout to GND. <strong>Do not omit this.</strong></td>
+</tr>
+<tr>
+<td>—</td>
+<td>Two lengths of insulated hookup wire, twisted</td>
+<td>Signal and ground to the Pi header.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="why-c2-is-not-optional-with-the-measurement">Why C2 is not optional, with the measurement</h3>
+<p>The source document this project started from omits it; the Cliff datasheet requires it. Without it, <strong>with no light on the receiver</strong>, the output free-runs at 16-25 MHz:</p>
+<pre><code>no C2:   3,259,008 transitions in 0.1 s, and GPIO12 ignored both an applied
+         pull-up and an applied pull-down -- actively driven garbage
+with C2: ZERO transitions, pin sits driven at a rail</code></pre>
+<p>The second is what <a href="toslink-hardware.html">TOSLINK Input</a>'s bring-up check 3 says a receiver with no light should do. This is the single most important part on the board after the receiver itself, and it costs pennies.</p>
+<h2 id="the-74hc14-optional-and-probably-leave-it-out">The 74HC14: optional, and probably leave it out</h2>
+<p><code>toslink-hardware.md</code> already called the buffer "insurance, not a requirement" — the ORJ-8 is a complete receiver with a comparator on board, specified <code>tr/tf &lt;= 25 ns</code> against a 163 ns minimum cell, and at a 3V3 supply its output is already 3V3 logic. Known RP2040 receivers drive a GPIO straight from a module like this.</p>
+<p>The prototype has one fitted and works. <strong>It was never tested without one</strong>, so "leave it out" is a recommendation from the datasheets and not a measurement. If you fit one anyway:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Ref</th>
+<th>Part</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>IC1</td>
+<td>74HC14 hex Schmitt inverter, DIP-14</td>
+<td>Run at <strong>3V3</strong>, not 5 V.</td>
+</tr>
+<tr>
+<td>C3</td>
+<td>100 nF ceramic</td>
+<td>Supply bypass at pin 14.</td>
+</tr>
+</tbody>
+</table></div>
+<p>⚠️ <strong>Tie the unused gate INPUTS to ground — pins 3, 5, 9, 11, 13.</strong> Leave the unused <em>outputs</em> (4, 6, 8, 10, 12) connected to nothing. The prototype had pin 6 grounded instead of pin 5, which left one gate's input floating (it oscillates) while shorting that gate's output driver to ground (it draws current and heats the chip). A real fault, and easy to repeat.</p>
+<p>Inverting the signal is harmless: biphase-mark carries no polarity information, and run lengths are identical either way.</p>
+<h2 id="do-not-fit-these">Do NOT fit these</h2>
+<p>Each was added to the prototype for a good reason that turned out to be wrong.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Why it was added</th>
+<th>Why to skip it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>33-100 Ω series resistor</td>
+<td>Suspected reflections on the wire to the header</td>
+<td>Measured: 101 Ω changed the glitch rate by nothing (5.09% to 5.39%). It could not have helped — a reflection on 50 cm of twisted pair has a <strong>~5 ns</strong> round trip, and the pulses were 20-122 ns. Explaining them by reflection needs about <strong>12 m</strong> of cable.</td>
+</tr>
+<tr>
+<td>47 µH + 10 µF supply filter</td>
+<td>The Toshiba TORX147 app note requires a power-line filter, and the Pi's 3V3 is a switching rail shared with the SoC and the audio HAT</td>
+<td>Sound advice in general, and it addressed a fault that did not exist. Fit it only if a rebuild actually shows supply-related noise.</td>
+</tr>
+<tr>
+<td>Anything to shield the module</td>
+<td>Same reasoning</td>
+<td>Same answer.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="wiring">Wiring</h2>
+<pre><code> 3V3 (Pi pin 1 or 17) ──┬── J1 pin 3 (Vcc)
+                        └── [IC1 pin 14, if fitted]
+
+ GND (Pi pin 34)  ──────┬── J1 pin 2
+                        ├── C1, C2 other ends
+                        └── [IC1 pin 7 and pins 3,5,9,11,13, if fitted]
+
+ J1 pin 1 (Vout) ───────┬── C2 (33 pF) ── GND
+                        └── signal ──→ Pi header pin 32 (GPIO12)
+                            (via IC1 gate 1: in pin 1, out pin 2, if fitted)</code></pre>
+<p><strong>J1 pinout, because this is the error that destroys the part.</strong> Port facing you, pins pointing down, they read <strong>3 · 2 · 1</strong> left to right: <strong>pin 1 = Vout, pin 2 = GND, pin 3 = Vcc.</strong> Pin 1 is the <em>output</em>. The source document names the ORJ-5, whose datasheet has no numbered pinout at all, so following it means guessing; treating pin 1 as Vcc puts 3V3 into the receiver's output stage.</p>
+<p><strong>Twist the signal and ground wires together</strong> along their whole length, and keep the run short. Not because reflections matter at this length — they demonstrably do not — but because a signal and its return travelling together is simply the right way to run a 6 MHz edge past a Pi.</p>
+<p><strong>Pi header</strong>: pin 32 is GPIO12, pin 34 is GND, and they are adjacent in the even row. Pin 1 is at the corner nearest the SD card slot. Pins 2 and 4 are 5V; pins 1 and 17 are 3V3.</p>
+<h2 id="bring-up-in-order">Bring-up, in order</h2>
+<p>From <a href="toslink-hardware.html">TOSLINK Input</a>, and worth repeating because check 2 is what saves the receiver:</p>
+<ol type="1">
+<li><strong>Rails, board unpopulated.</strong> &gt;1 MΩ cold between 3V3 and GND, then 3.30 V ±0.1 powered.</li>
+<li><strong>Jack alone, through a 100 Ω resistor, IC out.</strong> Under 1 V across the resistor is normal draw. Anything near 3.3 V means the pins are reversed — stop. That resistor is the cheap insurance against the pin-1 error.</li>
+<li><strong>DC voltmeter on Vout, TV outputting.</strong> Biphase-mark is DC-balanced, so a live carrier sits at <strong>half supply, ~1.65 V</strong>. One reading proves the TV, the cable, the jack and the supply at once.</li>
+<li><strong>Then software</strong>: <code>pio-calibrate --delay 6</code> must report ~0.00% wrong runs before you believe any capture measurement. Use delay 6, not 7 — a period of 16 samples divides the 32-sample DMA word, so it hides exactly the class of fault the calibration exists to find.</li>
+</ol>
+<h2 id="the-full-bill-of-materials">The full bill of materials</h2>
+<p>Everything needed to build the board from nothing. One table, no side-lists — if it is not here, it is not needed. Links marked <strong>product</strong> are a specific Partco item; <strong>category</strong> means Partco lists a page per value and you pick, because guessing those URLs would give you dead links.</p>
+<p>Partco serves the same catalogue under <code>/fi/</code> and <code>/en/</code>; either works, and the site has a language toggle.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>Part</th>
+<th>Qty</th>
+<th>Partco</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><strong>Cliff ORJ-8 TOSLINK receiver</strong> <code>FCR684208R</code></td>
+<td><strong>3</strong></td>
+<td><a href="https://www.partco.fi/en/electronic-components/actives/opto-components/fiber-optic-modules/2724-torx-orj8.html">TORX-ORJ8</a> — product</td>
+<td>The long-lead-time part, and the one a reversed pin destroys. Spare turns that from a week into an evening. <strong>Three, not two</strong>, so the Pico experiment below can be built without dismantling a working board.</td>
+</tr>
+<tr>
+<td>2</td>
+<td><strong>33 pF ceramic</strong> (C2)</td>
+<td>10</td>
+<td><a href="https://www.partco.fi/fi/1616-keraamiset-kondensaattorit">Ceramic capacitors</a> — category</td>
+<td><strong>The part that stopped the build.</strong> Without it the receiver free-runs at 16-25 MHz with no light.</td>
+</tr>
+<tr>
+<td>3</td>
+<td>22 / 47 / 68 / 100 pF ceramic</td>
+<td>5 each</td>
+<td>same category</td>
+<td>Brackets C2, so its value is a two-minute swap and not another order.</td>
+</tr>
+<tr>
+<td>4</td>
+<td><strong>100 nF ceramic 50 V</strong> (C1, C3)</td>
+<td>20</td>
+<td><a href="https://www.partco.fi/en/electronic-components/passives/capacitors/ceramic-capacitors/ceramic-capacitors-500v/16082-kerko-100n-50v.html">KERKO-100N-50V</a> — product</td>
+<td>Supply bypass, within <strong>7 mm</strong> of J1's leads. No reason to own fewer than twenty.</td>
+</tr>
+<tr>
+<td>5</td>
+<td>10 µF electrolytic</td>
+<td>5</td>
+<td><a href="https://www.partco.fi/fi/1615-elektrolyyttikondensaattorit">Electrolytics</a> — category</td>
+<td>Bulk half of the supply filter, if it turns out to be needed.</td>
+</tr>
+<tr>
+<td>6</td>
+<td><strong>Assorted ceramic capacitor kit</strong></td>
+<td>1</td>
+<td><a href="https://www.partco.fi/fi/1616-keraamiset-kondensaattorit">Ceramic capacitors</a> — category</td>
+<td>Ends the "one value away from finished" problem permanently.</td>
+</tr>
+<tr>
+<td>7</td>
+<td><strong>100 Ω resistor</strong> ¼ W</td>
+<td>5</td>
+<td><a href="https://www.partco.fi/fi/1329-metallikalvovastukset">Metal film resistors</a> — category</td>
+<td><strong>Bring-up check 2.</strong> Power the jack through it first; near 3.3 V across it means reversed pins. Do not build without one.</td>
+</tr>
+<tr>
+<td>8</td>
+<td>33 / 47 / 68 Ω resistors ¼ W</td>
+<td>5 each</td>
+<td>same category</td>
+<td>Series termination. Unmeasured rather than disproven — see below.</td>
+</tr>
+<tr>
+<td>9</td>
+<td><strong>Resistor assortment kit</strong></td>
+<td>1</td>
+<td><a href="https://www.partco.fi/en/1333-resistor-kits">Resistor kits</a> — category</td>
+<td>Cheaper than ordering four values separately.</td>
+</tr>
+<tr>
+<td>10</td>
+<td><strong>47 µH inductor</strong></td>
+<td>2</td>
+<td><a href="https://www.partco.fi/fi/1330-kelat">Inductors / kelat</a> — category</td>
+<td>The Toshiba application circuit puts this in series with Vcc and calls a supply filter <em>required</em>.</td>
+</tr>
+<tr>
+<td>11</td>
+<td>Ferrite bead, through-hole</td>
+<td>5</td>
+<td>Partco ferrite / suodatin category</td>
+<td>Alternative to the inductor for the same job.</td>
+</tr>
+<tr>
+<td>12</td>
+<td><strong>74HC14</strong> hex Schmitt inverter DIP-14</td>
+<td>2</td>
+<td><a href="https://www.partco.fi/en/electronic-components/actives/ttlcmos-logic/logic-74xx/2216-74hc14.html">74HC14</a> — product</td>
+<td>Optional (see above). <strong>Was out of stock</strong> when this was written.</td>
+</tr>
+<tr>
+<td>13</td>
+<td><strong>DIP-14 IC socket</strong></td>
+<td>2</td>
+<td><a href="https://www.partco.fi/fi/1921-piikkirima-liittimet">Pin header connectors</a> — category</td>
+<td>Never solder an IC you might swap.</td>
+</tr>
+<tr>
+<td>14</td>
+<td><strong>Perfboard</strong>, pertinax, 45 × 91 mm</td>
+<td>3</td>
+<td><a href="https://www.partco.fi/en/prototyping/stripboards/15664-kl-pt45.html">KL-PT45</a> — product</td>
+<td>Individual pads on 2.54 mm. <strong>Not</strong> a solderless breadboard.</td>
+</tr>
+<tr>
+<td>15</td>
+<td>Stripboard, as an alternative</td>
+<td>1</td>
+<td><a href="https://www.partco.fi/en/1905-stripboards">Stripboards</a> — category</td>
+<td>If you would rather cut tracks than run wires.</td>
+</tr>
+<tr>
+<td>16</td>
+<td><strong>Female-female jumper leads</strong> 2.54 mm</td>
+<td>1 set of 40</td>
+<td><a href="https://partco.fi/fi/protoilu/hyppylangat/17371-jmp-nn40-sek.html">JMP-NN40-SEK</a> — product</td>
+<td>Board to Pi header <strong>without soldering to the GPIO pins</strong>. Pins 32 and 34.</td>
+</tr>
+<tr>
+<td>17</td>
+<td>Jumper leads, single colours 25 cm</td>
+<td>1-2 sets</td>
+<td><a href="https://partco.fi/kategoria/tee-se-itse/protoilu/hyppylangat">Jumper wires</a> — category</td>
+<td>Longer runs, and colour discipline on a board with 3V3 and GND next to each other.</td>
+</tr>
+<tr>
+<td>18</td>
+<td><strong>Pin header strip</strong>, male, 2.54 mm</td>
+<td>3 strips</td>
+<td><a href="https://www.partco.fi/fi/1921-piikkirima-liittimet">Pin header connectors</a> — category</td>
+<td>Solder to the perfboard so the jumper leads plug in rather than solder on. <strong>Three strips, not one:</strong> a bare Pico ships with no headers fitted and needs 2 × 20 pins of its own to meet the sockets in row 24. A Pico H already has them.</td>
+</tr>
+<tr>
+<td>19</td>
+<td><strong>Hookup wire</strong>, solid core, 2+ colours</td>
+<td>a reel each</td>
+<td>Partco <code>asennuslanka</code> / hookup wire</td>
+<td>Solid core twists neatly and stays where you put it.</td>
+</tr>
+<tr>
+<td>20</td>
+<td>Heat-shrink assortment</td>
+<td>1</td>
+<td>Partco heat-shrink category</td>
+<td>The open far end of a stub, and anything that must not short.</td>
+</tr>
+</tbody>
+</table></div>
+<p>| 21 | <strong>Enclosure, ABS 22 × 56 × 110 mm</strong> <code>KOT-22X56X110</code> | 1-2 | <a href="https://www.partco.fi/fi/mekaniikka/kotelointi/muovikotelot/17745-kot-22x56x110.html">KOT-22X56X110</a> — product | <strong>The one that fits.</strong> 7,89 €, and fewer than 5 in stock when this was written. See the sizing arithmetic below before substituting anything. | | 22 | M3 nylon standoffs + screws | 1 pack | <a href="https://www.partco.fi/fi/mekaniikka/ruuvitarvikkeet/korotushylsyt/9333-m-kr-su3-5.html">Korotushylsyt</a> — product, and <a href="https://www.partco.fi/fi/2273-piirilevykiinnitys">PCB mounting</a> — category | 5 mm lifts the board off the floor of the box. Nylon because a metal pillar under a pad is a short waiting to happen. | | 23 | <strong>Raspberry Pi Pico</strong> | 1 spare | <a href="https://www.partco.fi/fi/raspberry-pi/raspberry-pi-pico/22356-raspberry-pico.html">Raspberry Pico</a> — product (4,37 €) | You already have one, so this is the spare. <a href="https://www.partco.fi/en/raspberry-pi/27121-raspberry-pico-2.html">Pico 2</a> if you want RP2350 instead; either has the PIO and the USB device mode this needs. | | 24 | <strong>Female header strip</strong> 2.54 mm | 2 strips | <a href="https://www.partco.fi/fi/1921-piikkirima-liittimet">Pin header connectors</a> — category | Socket the Pico rather than solder it down: it is the part you will reflash and swap. Two 20-way rows. | | 25 | <strong>micro-USB cable, DATA capable</strong>, 0,5 m | 1 | <a href="https://www.partco.fi/fi/1416-usb-kaapelit">USB cables</a> — category, or <a href="https://www.partco.fi/fi/arduino/arduino-tarvikkeet/22129-dk-usb-rpa06086l.html">with a switch</a> — product | <strong>Charge-only micro-USB cables are everywhere and will fail silently</strong> — the Pico enumerates as nothing at all. The switched one is worth the extra: power-cycling a Pico into BOOTSEL without unplugging it is a nice thing to own. |</p>
+<p><strong>Not on the list, and the only thing that is not:</strong> a shielding can — it is not a stock part, and if radiated noise ever matters, kitchen foil and a ground wire test the idea for nothing.</p>
+<h2 id="the-box-and-the-measurement-that-decides-it">The box, and the measurement that decides it</h2>
+<p>The board is <strong>45 × 91 mm</strong> of perfboard. Enclosures are advertised by their OUTSIDE dimensions, and the inside is what has to hold the board — which is exactly how the wrong one gets bought:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Enclosure</th>
+<th>External</th>
+<th>Internal</th>
+<th>Verdict</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>KOT-25X50X100</code>, 4,41 €, 15 in stock</td>
+<td>25 × 50 × 100 mm</td>
+<td>~20 × 47 × 82 mm</td>
+<td><strong>Does not fit.</strong> 91 mm of board into 82 mm of box. It is the cheaper one and the one in stock, which is precisely why it is named here.</td>
+</tr>
+<tr>
+<td><code>KOT-22X56X110</code>, 7,89 €, &lt;5 in stock</td>
+<td>22 × 56 × 110 mm</td>
+<td>height 17 mm</td>
+<td><strong>Buy this one.</strong> ~5 mm clear each side of a 45 mm board, ~9 mm each end of 91 mm.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Check the height against the jack you already have before ordering.</strong> 17 mm internal has to swallow a 5 mm standoff, 1.6 mm of board and the ORJ-8's body — which is roughly 10 mm on a TORX-style module, leaving very little. That is a two-minute measurement with the prototype in front of you and a week's wait if it is wrong, so measure rather than trust this paragraph. If it is tight, the standoff can go to 3 mm, or the board can sit on corner blocks (<a href="https://www.partco.fi/fi/mekaniikka/piirilevykiinnitys/16201-kulmapala-1.html">kulmapala</a>) instead.</p>
+<p><strong>The jack needs a rectangular cut-out, not a drilled hole.</strong> A TOSLINK plug has to seat in the receiver's face, so the ORJ-8 must reach the wall and protrude through it. Mount the board with the jack at one end and cut the opening to the jack, not to the fibre.</p>
+<p>Two boxes if the Pico variant below is built as a parallel unit rather than by robbing the first board. Partco's <a href="https://www.partco.fi/fi/1516-muovikotelot">muovikotelot</a> category has the rest of the range if neither size suits.</p>
+<h2 id="the-pico-experiment-the-same-receiver-presented-over-usb">The Pico experiment: the same receiver, presented over USB</h2>
+<p>A second, parallel build to answer a question the current design cannot: <strong>can the optical front end be a USB device instead of the Pi's own PIO?</strong> The case for it is in the project backlog — it would take 50 MS/s of oversampling, 6.25 MB/s of DMA and the biphase decode off the Pi entirely, which is the chain whose scheduling is the leading remaining suspect for the bridge's dropout bursts, and it drops the kernel and <code>piolib</code> dependencies with it.</p>
+<p><strong>The thing that makes this far smaller than it sounds: the USB device only ever needs TWO channels.</strong> S/PDIF carries two channels whatever the material is — surround rides inside them as an IEC 61937 bitstream, and the 5.1 only exists after ffmpeg decodes it on the Pi. So the Pico is not being asked to be a 5.1 sound card. It has to be a 2-channel, 16-bit, 48 kHz capture device that is <strong>bit-exact</strong>, and that is a much easier thing to build than to buy: the reason commercial USB cards with optical input are rare and expensive here is bit-transparency, not channel count. Most consumer ones decode or refuse a bitstream, which destroys every AC-3 frame they touch.</p>
+<p>What the experiment needs, beyond what is already in the table:</p>
+<ul>
+<li><strong>No level shifter.</strong> The ORJ-8's output is 3V3 logic and the Pico is 3V3 native, so the 74HC14 is not merely optional here (as it is on the Pi) but pointless.</li>
+<li><strong>Its own receiver, its own 33 pF and 100 nF.</strong> Same circuit, same values — C2 is necessary for the same reason it is necessary on the Pi, and the quantities in the table already cover a second build.</li>
+<li><strong>A socketed Pico</strong>, because it is the part that gets reflashed twenty times.</li>
+<li><strong>A data-capable micro-USB cable</strong>, which is worth saying twice: a charge-only lead makes the Pico enumerate as nothing at all, and that failure looks exactly like broken firmware.</li>
+</ul>
+<p><strong>Not bought yet, and deliberately:</strong> a USB isolator. The optical input already isolates the TV end, and the Pico-to-Pi link is inside one appliance, so there is no ground loop to break — buy one only if a measurement says so, which is the same rule the 101 Ω resistor is on.</p>
+<h2 id="why-the-quantities-look-generous">Why the quantities look generous</h2>
+<p>The build stalled on a missing <strong>30 pF capacitor</strong> — about thirty cents, a week's delivery. It was worked around with an improvised stub of twisted wire, which functions and is not something to leave in a finished appliance. An afternoon and a rebuild went into that gap.</p>
+<p>So: <strong>anything under a euro, buy ten.</strong> The part is never the cost, the wait is. Two ORJ-8s rather than one for the same reason in a different currency — it is the long-lead-time item and the one a reversed-pin mistake destroys, so a spare turns that error from a week into an evening.</p>
+<h2 id="what-still-needs-re-measuring-now-that-the-instrument-works">What still needs re-measuring, now that the instrument works</h2>
+<p>Everything hardware-related concluded on 2026-09-05 that used the capture as its instrument is provisional, because the capture was fabricating data until late that evening. Worth re-running on a rebuilt board, each of which is a ten-second measurement now:</p>
+<ol type="1">
+<li><strong>Series termination</strong> — glitch rate with and without, with a trustworthy capture.</li>
+<li><strong>Supply filtering</strong> — the same, with the board on batteries versus the Pi's 3V3. The battery test was proposed, prepared and never actually run.</li>
+<li><strong>The 74HC14</strong> — in path versus bypassed. Never tested either way.</li>
+</ol>
+<p>Run <code>pio-calibrate --delay 6</code> first, every time. If it does not report ~0.00% wrong runs, nothing measured afterwards means anything.</p>
+<h2 id="things-that-are-software-not-parts">Things that are software, not parts</h2>
+<p>Worth knowing before blaming a rebuild for a bad signal:</p>
+<ul>
+<li>The appliance needs a kernel <strong>newer than 2026-06-17</strong> or the rp1-pio driver fabricates data from an empty FIFO. It currently runs 6.18.48 via <code>rpi-update</code>.</li>
+<li>Cyclic DMA needs a kernel from <strong>2026-09-03</strong> or later, and piolib needs the wrapper <code>linux/piolib-setup.sh</code> patches in. Without it the capture is clean only at ~1 s of buffering.</li>
+<li>If a capture looks noisy, <strong>run <code>pio-calibrate</code> before touching the iron.</strong> That instrument exists because a whole afternoon of soldering went into chasing a driver bug.</li>
+</ul>
+
+    </article>
+
+    <footer>
+      <span>Antinode — Mixed-Phase Room Correction</span>
+      <span><a href="index.html">← Back to Overview</a></span>
+    </footer>
+  </main>
+</body>
+</html>

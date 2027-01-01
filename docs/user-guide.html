@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<!-- Made by scripts/gen-site.py from docs/user-guide.md. Edit that file. fingerprint:12a2b808bfec5f3b -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>User Guide — Antinode</title>
+  <meta name="description" content="Build the Raspberry Pi appliance, wire the speakers, measure the room and listen: the step-by-step Antinode manual." />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <header>
+    <nav class="nav">
+      <a class="brand" href="index.html">
+        <img src="antinode-logo.svg" alt="Antinode" />
+      </a>
+      <div class="nav-links">
+        <a href="index.html">Overview</a>
+        <a class="active" href="user-guide.html">User Guide</a>
+        <a href="hardware.html">Hardware</a>
+        <a href="algorithm.html">Algorithm</a>
+        <a href="https://github.com/sulkaharo/Antinode">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container">
+    <h1>Antinode User Guide</h1>
+    <nav class="contents" aria-label="On this page">
+      <a href="#1-putting-together-the-raspberry-pi-appliance">1. Putting Together the Raspberry Pi Appliance</a>
+      <a href="#2-setting-up-your-speakers--channels-system-setup">2. Setting Up Your Speakers &amp; Channels (<code>System Setup</code>)</a>
+      <a href="#3-measuring-your-room-calibrate--measurements">3. Measuring Your Room (<code>Calibrate → Measurements</code>)</a>
+      <a href="#4-generating--auto-tuning-a-correction-profile-calibrate--generate">4. Generating &amp; Auto-Tuning a Correction Profile (<code>Calibrate → Generate</code>)</a>
+      <a href="#5-daily-listening-playback">5. Daily Listening (<code>Playback</code>)</a>
+      <a href="#6-using-the-7-inch-touch-screen">6. Using the 7-Inch Touch Screen</a>
+      <a href="#7-optional-mac--windows-apps--quick-troubleshooting">7. Optional Mac &amp; Windows Apps + Quick Troubleshooting</a>
+    </nav>
+    <article class="guide">
+<p>A practical, step-by-step manual for building the Raspberry Pi appliance, wiring your speakers and channels, measuring your room with a calibrated microphone, generating correction profiles, and using the Studio UI and 7-inch touch screen day to day.</p>
+<blockquote>
+<p>For the full hardware bill of materials and boot config see <a href="hardware.html">Hardware Guide</a>.<br />
+For the DSP math and psychoacoustic details see <a href="algorithm.html">Algorithm Reference</a>.</p>
+</blockquote>
+<hr />
+<h2 id="1-putting-together-the-raspberry-pi-appliance">1. Putting Together the Raspberry Pi Appliance</h2>
+<h3 id="hardware-assembly-reference-71--61-build">Hardware assembly (reference 7.1 / 6.1 build)</h3>
+<ol type="1">
+<li><strong>Mount the active cooler</strong> onto the Raspberry Pi 5.</li>
+<li><strong>Mount the <a href="https://raspiaudio.com/product/8xin8xout/">RASPIAUDIO 8xIN + 8xOUT</a> HAT</strong> onto the 40-pin GPIO header:
+<ul>
+<li>Provides 8 analog inputs and 8 analog outputs sharing <strong>one crystal clock</strong> (zero resampling, ~16–20 ms end-to-end latency for movies/TV). Uses the standard Linux <code>hifiberry-dac8x</code> driver via its onboard HAT EEPROM, so it appears in ALSA as <code>hw:sndrpihifiberry</code> (<code>HiFiBerry DAC8xADC8x</code>).</li>
+<li>The 4 stereo 3.5 mm output jacks map cleanly to 8 channels:
+<ul>
+<li><strong>Port 1 L / R</strong> → channels <code>0 / 1</code> (typically <code>FL</code> / <code>FR</code>)</li>
+<li><strong>Port 2 L / R</strong> → channels <code>2 / 3</code> (typically <code>C</code> / <code>SUB</code>)</li>
+<li><strong>Port 3 L / R</strong> → channels <code>4 / 5</code> (typically <code>RL</code> / <code>RR</code>)</li>
+<li><strong>Port 4 L / R</strong> → channels <code>6 / 7</code> (typically <code>SL</code> / <code>SR</code>)</li>
+</ul></li>
+</ul></li>
+<li><strong>Mount into the enclosure &amp; connect the 7-inch display</strong>:
+<ul>
+<li>The reference build uses the <strong><a href="https://kksb-cases.com/collections/raspberry-pi/products/kksb-display-stand-for-raspberry-pi-5-touch-display-v2-with-case-for-hats">KKSB Display Stand for Pi 5 + Touch Display 2 (HAT Case)</a></strong>, which cleanly houses the Pi 5, RASPIAUDIO 8xIN+8xOUT HAT, and 7-inch Raspberry Pi Touch Display 2 (connected via its DSI ribbon cable and 5 V power jumper) in a single tidy stand.</li>
+</ul></li>
+<li><strong>Wire your sources &amp; amplifiers</strong>:
+<ul>
+<li><em>TV / Movies (recommended)</em>: Place a <strong>7.1 HDMI audio extractor</strong> between your <strong>Apple TV</strong> (or console / Blu-ray) and the TV — HDMI out goes to the TV for picture, and the extractor's 8 analog outputs feed the RASPIAUDIO 8xIN inputs directly (bypassing the TV's ~165 ms optical delay).</li>
+<li><em>Music</em>: AirPlay, Bluetooth (A2DP), and UPnP/DLNA work over the network with no extra wiring.</li>
+<li><em>Speakers &amp; amp</em>: Connect 8xOUT Ports 1–4 to your power amplifiers or active speakers — even an inexpensive <strong>used surround AVR</strong> (such as a ~40 € Onkyo with multi-channel analog inputs) works great as a pure multi-channel power amp behind Antinode.</li>
+<li><em>Optional</em>: Plug in a USB HID volume knob for tactile master volume control.</li>
+</ul></li>
+<li><strong>Power &amp; network</strong>: Connect Ethernet (recommended for rock-solid reliability) or Wi-Fi, and power the Pi 5 with the official 27 W USB-C PSU.</li>
+</ol>
+<h3 id="installing-antinode-1-line-install">Installing Antinode (1-line install)</h3>
+<ol type="1">
+<li><p>Flash <strong>Raspberry Pi OS Lite (64-bit)</strong> to a microSD card using <strong>Raspberry Pi Imager</strong>.</p>
+<ul>
+<li>In Imager's <em>OS Customisation</em> settings, set the hostname to <strong><code>antinode</code></strong>, enable <strong>SSH</strong>, and enter your Wi-Fi credentials if not using Ethernet.</li>
+</ul></li>
+<li><p>Boot the Pi, SSH into it (<code>ssh &lt;user&gt;@antinode.local</code>), and run:</p>
+<pre class="bash"><code>curl -fsSL https://raw.githubusercontent.com/sulkaharo/Antinode/main/linux/install-pi.sh | bash</code></pre>
+<p>This automatically configures the Pi end-to-end: boot config (audio, Touch Display 2, and detected 8xIN+8xOUT / DAC8x HATs), CPU core isolation &amp; real-time tuning, Python via <code>uv</code>, CamillaDSP, <code>antinode-tee</code>, AirPlay/Bluetooth/UPnP, the 7-inch touch screen renderer, the Studio Web UI, self-signed HTTPS (<code>openssl</code> on port 443), and all system services (ports 80, 443, and 8080).</p></li>
+<li><p>Reboot once (<code>sudo reboot</code>) so the boot and CPU-isolation settings take effect.</p></li>
+<li><p>Open <strong><code>https://antinode.local</code></strong> (recommended — HTTPS is required for Browser Mic calibration; accept the local self-signed certificate once) or <strong><code>http://antinode.local</code></strong> in any browser on your phone, tablet, Mac, or PC.</p></li>
+</ol>
+<hr />
+<h2 id="2-setting-up-your-speakers--channels-system-setup">2. Setting Up Your Speakers &amp; Channels (<code>System Setup</code>)</h2>
+<p>On a fresh install with no speakers configured yet, Antinode automatically guides you to <strong>System Setup</strong> (always accessible anytime via the top-right <strong><code>System Setup</code></strong> button). You only need to configure this once.</p>
+<p><a class="shot" href="screens/ui-setup.png"><img src="screens/ui-setup.png" alt="Antinode System Setup — Visual Patchbay" /></a></p>
+<h3 id="step-by-step-channel-setup">Step-by-step channel setup</h3>
+<ol type="1">
+<li><strong>Choose your Speaker Layout</strong>:
+<ul>
+<li>Click a preset pill at the top: <code>2.0</code>, <code>2.1</code>, <code>3.1</code>, <code>4.0</code>, <code>4.1</code>, <code>5.1</code>, or <code>7.1</code> (or click <strong><code>+ Add</code></strong> to create a custom channel).</li>
+<li><strong>No physical center speaker?</strong> Pick <strong><code>7.1</code></strong> (or <code>5.1</code>) and switch <strong><code>Phantom Center</code></strong> <strong>ON</strong>. Antinode unplugs the physical center speaker and automatically routes <code>IN 2 (C)</code> into <code>FL</code> and <code>FR</code> at <code>-3 dB</code> (equal power).</li>
+</ul></li>
+<li><strong>Set Crossover &amp; Bass Management</strong> <em>(if you have a subwoofer)</em>:
+<ul>
+<li>Set the <strong><code>LR4 XO</code></strong> slider (typically <code>80 Hz</code> for bookshelf/satellite speakers).</li>
+<li>Click <strong><code>Bass → Sub</code></strong> to route low frequencies from all full-range channels into your subwoofer while keeping LFE at <code>+10 dB</code>.</li>
+</ul></li>
+<li><strong>Select Capture Input &amp; Program Format</strong>:
+<ul>
+<li>Pick your primary <strong>Capture Input</strong> (e.g. <code>HiFiBerry DAC8xADC8x</code> for HDMI analog direct, <code>TOSLINK (optical)</code>, or <code>AirPlay</code>) and <strong>Program Format</strong> (<code>2.0</code>, <code>5.1</code>, <code>7.1</code>).</li>
+<li>Note: AirPlay, Bluetooth, and UPnP automatically take over when you stream to them and hand the room back when you stop.</li>
+</ul></li>
+<li><strong>Verify wiring in the Visual Patchbay</strong> <em>(or switch to <strong>Matrix</strong> view)</em>:
+<ul>
+<li>The 3 columns show <strong><code>Inputs</code></strong> → <strong><code>Logical Channels</code></strong> → <strong><code>DAC Outputs</code></strong>.</li>
+<li>Click any <strong>Logical Channel</strong> (e.g. <code>FL</code>, <code>SUB</code>, <code>SR</code>) to highlight its input cables (gold) and physical output cable (blue), and open its <strong>Channel Strip</strong> inspector on the right:
+<ul>
+<li>Click any <strong>Input</strong> on the left to patch/unpatch it, and adjust its gain in <strong>Patched Inputs</strong>.</li>
+<li>Click any <strong>DAC Output</strong> (<code>Port 1 L</code> – <code>Port 4 R</code>) on the right (or use the <strong>Physical DAC Output</strong> dropdown) to assign the physical jack.</li>
+<li>Click <strong><code>Test</code></strong> to play a short test tone on that speaker to confirm your physical cables match the screen.</li>
+<li>Set manual <strong>Trim (dB)</strong> or <strong>Delay (ms)</strong> if needed.</li>
+</ul></li>
+</ul></li>
+<li><strong>Save &amp; Apply</strong>:
+<ul>
+<li>All edits stay as a safe local draft so an accidental click can never disrupt a live stereo.</li>
+<li>Click <strong><code>Save &amp; Apply</code></strong> in the bottom bar to push the routing to the engine (or <strong><code>Discard</code></strong> to revert).</li>
+</ul></li>
+</ol>
+<hr />
+<h2 id="3-measuring-your-room-calibrate--measurements">3. Measuring Your Room (<code>Calibrate → Measurements</code>)</h2>
+<p>You can plug your calibrated USB microphone (e.g. <strong>miniDSP UMIK-1</strong>) into <strong>either</strong>:</p>
+<ul>
+<li><strong>Your laptop / phone (<code>Browser Mic</code>, recommended)</strong> — open <strong><code>https://antinode.local</code></strong>, plug the mic into your laptop at the listening seat (no long USB cable back to the Pi needed), and select <strong>Browser Mic</strong>.</li>
+<li><strong>The Raspberry Pi directly (<code>Engine Mic</code>)</strong> — plug the mic into any USB port on the Pi and select <strong>Engine Mic</strong>.</li>
+</ul>
+<h3 id="before-you-sweep">Before you sweep</h3>
+<ul>
+<li>Mount the mic on a stand/tripod at <strong>seated ear height</strong> at your main listening position.</li>
+<li>Point the mic <strong>straight up at the ceiling</strong> (and use the manufacturer's <strong>90° calibration file</strong>, e.g. <code>*_90deg.txt</code>).</li>
+<li>Set the system volume to a comfortable, moderate level (~75–80 dB SPL — loud enough to sit well above room noise, not loud enough to strain speakers).</li>
+<li>Keep the room quiet (turn off fans/AC if possible).</li>
+</ul>
+<h3 id="capturing-the-measurement">Capturing the measurement</h3>
+<ol type="1">
+<li>Open <strong>Calibrate → Measurements</strong> and choose <strong>Browser Mic</strong> or <strong>Engine Mic</strong>.</li>
+<li>Click <strong><code>Refresh Mics</code></strong> and select your calibrated USB mic (UMIK mics are sorted to the top with a <code>★</code>).</li>
+<li>Click <strong><code>Upload</code></strong> next to <strong>Mic Calibration (.txt)</strong> and choose your mic's calibration file — it uploads straight to the Pi (<code>~/.corrector/mic-cal/</code>) and is automatically applied to all designs and verifications.</li>
+<li>Click <strong><code>Level Check</code></strong> first (required before sweeping — this protects your speakers from uncalibrated full-volume sweeps):
+<ul>
+<li>Antinode plays band-limited pink-noise bursts across every speaker, automatically stepping up in <code>+6 dB</code> increments until every speaker clears 12 dB SNR above the room's noise floor.</li>
+<li>It computes role-separated per-speaker trims (keeping mains and subwoofer in their own bands), saves them to your routing, and sets a safe calibrated sweep level (<code>Sweep: -XX dBFS</code>).</li>
+</ul></li>
+<li>Choose <strong>Seats</strong> (<code>5</code> recommended for multi-seat averaging and low-frequency mode control; <code>1</code> for a quick single-seat check) and <strong>Sweep</strong> length (<code>4s</code> is the sweet spot).</li>
+<li>Click <strong><code>Capture Position 1</code></strong>:
+<ul>
+<li>Antinode pauses normal playback, sweeps each configured speaker through the Pi's clock, and lights up position <strong>1</strong> on the seat map.</li>
+<li>Move the mic ~40 cm to each remaining seat position (<strong>2–5</strong>) and repeat.</li>
+</ul></li>
+<li>Enter a descriptive name (e.g. <code>Living Room 7.1</code>) and click <strong><code>Save</code></strong>.</li>
+</ol>
+<h3 id="reading-the-room-diagnosis">Reading the Room Diagnosis</h3>
+<p><a class="shot" href="screens/ui-calibrate.png"><img src="screens/ui-calibrate.png" alt="Antinode Calibrate — Measurements &amp; Room Diagnosis" /></a></p>
+<p>Select any saved measurement to inspect its multi-channel <strong>Measured Room Response</strong> and <strong>Room Diagnosis</strong> list underneath:</p>
+<ul>
+<li>Findings are ordered worst-first with color-coded severity badges (<code>SEVERE</code>, <code>MODERATE</code>, <code>MINOR</code>, <code>GOOD</code>).</li>
+<li><strong>Click any finding</strong> to expand:
+<ul>
+<li><strong>What this means</strong>: plain-language explanation of the acoustic issue (e.g. a 49 Hz room mode, long modal ringing, an early side-wall reflection, a bass cancellation null, or polarity).</li>
+<li><strong>What you can do</strong>: concrete advice on what room placement/treatment can fix vs. what DSP correction will handle.</li>
+</ul></li>
+</ul>
+<hr />
+<h2 id="4-generating--auto-tuning-a-correction-profile-calibrate--generate">4. Generating &amp; Auto-Tuning a Correction Profile (<code>Calibrate → Generate</code>)</h2>
+<ol type="1">
+<li>Open <strong>Calibrate → Generate</strong>.</li>
+<li><strong>01 · Source Measurement</strong>: pick the measurement you just saved.</li>
+<li><strong>02 · Target Curve</strong>: pick the tonal balance you prefer (the target curve previews live on the chart):
+<ul>
+<li><strong><code>Vocal clarity</code></strong> / <strong><code>Harman</code></strong> / <strong><code>B&amp;K</code></strong>: natural, slightly warm downward in-room tilt (great starting points for most living rooms).</li>
+<li><strong><code>Gentle tilt</code></strong> / <strong><code>Flat</code></strong>: neutral studio reference.</li>
+<li><strong><code>Warm</code></strong> / <strong><code>Bass boost</code></strong> / <strong><code>V-shape</code></strong> / <strong><code>Loudness</code></strong>: fuller bass/treble curves.</li>
+</ul></li>
+<li><strong>Strength &amp; Max Boost</strong>:
+<ul>
+<li><strong>Strength (<code>100%</code>)</strong>: how closely the filter pulls the room toward the target curve. Lower slightly (<code>75–85%</code>) if you prefer a lighter touch.</li>
+<li><strong>Max Boost (<code>+6.0 dB</code>)</strong>: caps how much gain the filter may add in dips so amplifiers and woofers are never overdriven.</li>
+</ul></li>
+<li><strong>03 · Profile Name</strong>: pre-filled automatically as <code>&lt;measurement&gt; (&lt;target&gt;)</code> (e.g. <code>7.1 (Vocal clarity)</code>), or type any name you like (leave blank for preview-only without saving).</li>
+<li><strong>Advanced realization</strong> <em>(optional — defaults are optimal for 99% of rooms)</em>:
+<ul>
+<li><strong><code>Fixed-Pole Parallel (0 ms)</code></strong> <em>(default)</em>: zero filter latency — ideal for movies/TV lip sync while still delivering full magnitude, CAP modal decay, and subwoofer crossover alignment.</li>
+<li><strong><code>Mixed-Phase FIR (22 ms)</code></strong>: classic linear/excess-phase FIR convolution.</li>
+</ul></li>
+<li>Click <strong><code>Design &amp; Save Profile</code></strong>:
+<ul>
+<li>A live progress bar tracks each stage (CAP room modes → parallel multicore channel design → L–C–R / surround pair &amp; crossover phase alignment → saving; ~10 s for 7.1 on a Pi 5).</li>
+</ul></li>
+<li><strong>Closed-Loop Auto-Tune</strong> <em>(recommended)</em>:
+<ul>
+<li>Leave your mic at the main listening position and click <strong><code>Auto-Tune</code></strong> (choose <strong>Browser Mic</strong> or <strong>Engine Mic</strong> right next to the button).</li>
+<li>Antinode sweeps every speaker <strong>plus the full-system Acoustic Sum</strong> through the active correction, plots the <strong>Verified Full System (Mains + Sub)</strong> curve (green) directly against your target, automatically refines both the mains residual (seat-weighted so multi-seat captures never overfit one chair) and the subwoofer-to-mains bass balance, reloads the Pi, and re-verifies up to 3 passes — stopping automatically on convergence (<code>&lt; 0.15 dB</code>) or reverting to the best pass if a pass ever regresses.</li>
+<li>A green <strong><code>Saved &amp; Active: '&lt;name&gt;'</code></strong> badge confirms the final profile is saved and playing.</li>
+<li>You can also click <strong><code>Verify Only</code></strong> anytime to measure the running profile without modifying it.</li>
+</ul></li>
+<li>Open <strong>Calibrate → Library</strong> anytime to inspect a profile's <strong>Room Response</strong> (including its saved <strong>Verified Full System</strong> curve), solo individual speakers on the <strong>Per-Channel Correction Filters (Parallel Bank + CAP Modes)</strong> chart, view per-speaker alignment delays and CAP modal counts, or delete unused profiles.</li>
+</ol>
+<hr />
+<h2 id="5-daily-listening-playback">5. Daily Listening (<code>Playback</code>)</h2>
+<p>Once configured and calibrated, Antinode opens straight into <strong>Playback</strong> — a calm, uncluttered daily control surface.</p>
+<p><a class="shot" href="screens/ui-playback.png"><img src="screens/ui-playback.png" alt="Antinode Playback" /></a></p>
+<ul>
+<li><strong>Filter Slots (<code>01</code>–<code>06</code>)</strong>: click any card to hot-swap profiles cleanly while music or a movie is playing (e.g. switching between <code>Vocal clarity</code> and <code>Warm</code> targets).</li>
+<li><strong>Signal Path</strong>:
+<ul>
+<li><strong><code>Corrected</code></strong>: room correction filters engaged (green LED).</li>
+<li><strong><code>Bypass</code></strong>: raw uncorrected passthrough for instant A/B auditioning (amber LED).</li>
+<li><strong><code>Standby</code></strong>: halts audio output.</li>
+<li>The badge beside the profile name (e.g. <code>2.1 · 2.0</code>) shows what the programme is currently driving — stereo music automatically narrows a 7.1 system to <code>2.1</code> so unused surrounds stay quiet, and surround movies engage all speakers.</li>
+</ul></li>
+<li><strong>Master Output</strong>: drag the brass fader, click <strong><code>0 dB</code></strong>, or toggle <strong>Mute</strong>. The fader stays continuously synced with the Pi's physical volume knob.</li>
+<li><strong>Real-Time Analyzer</strong>: click <strong>Expand / Collapse</strong> to view live Input RMS, Output Peak, and spectrum.</li>
+</ul>
+<hr />
+<h2 id="6-using-the-7-inch-touch-screen">6. Using the 7-Inch Touch Screen</h2>
+<p>The Raspberry Pi Touch Display 2 runs a dedicated native C/OpenGL ES renderer (<code>antinode-display</code>) at 60 fps directly over DRM/KMS — no browser, no desktop environment, ~4–8% of one CPU core.</p>
+<p><a class="shot" href="screens/panel-compact.png"><img src="screens/panel-compact.png" alt="The appliance&#39;s screen, COMPACT mode" /></a></p>
+<h3 id="gestures--views">Gestures &amp; views</h3>
+<ul>
+<li><strong>Swipe left / right</strong> to cycle through views:
+<ul>
+<li><strong>COMPACT</strong>: active source, profile, volume, and all live analysers side by side.</li>
+<li><strong>BRIDGE</strong>: two large classic analog VU meters (input and output), readable across the room.</li>
+<li><strong>LAB</strong>: live spectrum, waterfall, spectrogram, and stereo goniometer.</li>
+<li><strong>NOW PLAYING</strong>: clean status view — source, active profile, speaker width (<code>driving 2.1 of 6.1</code>), volume, and any system alert.</li>
+<li><strong>STAGE</strong>: top-down room map showing each speaker lit by its live output level and ITU-R BS.1770 energy balance.</li>
+<li><strong>HAZE</strong>: radial per-channel spectrum wedges positioned around the room.</li>
+<li><strong>ROOM</strong>: 3D room view with per-speaker frequency bands and acoustic ripples.</li>
+</ul></li>
+<li><strong>Tap any analyser panel</strong> to enlarge it full-screen (<strong>SPOTLIGHT</strong>); tap again to return.</li>
+<li><strong>Read-only by design</strong>: touching the display only changes what you are looking at — it can never accidentally mute, stop, or alter your playback or routing.</li>
+<li><strong>Auto-dim &amp; sleep</strong>: dims after 1 minute of silence and turns the backlight off after 15 minutes. Touching the screen, turning the volume knob, or starting music wakes it immediately.</li>
+</ul>
+<hr />
+<h2 id="7-optional-mac--windows-apps--quick-troubleshooting">7. Optional Mac &amp; Windows Apps + Quick Troubleshooting</h2>
+<h3 id="optional-native-desktop-apps">Optional native desktop apps</h3>
+<p>You don't need a desktop app to use the Pi — any browser at <code>http://antinode.local</code> has the full Studio UI. If you also want a standalone native window on macOS or Windows (for local desktop playback or as a Dock/Taskbar icon):</p>
+<ul>
+<li><strong>macOS</strong>: run <code>python3 install.py &amp;&amp; ./macos/build_app.sh</code> to create <strong><code>Antinode.app</code></strong> (drag to <code>/Applications</code> or your Dock).</li>
+<li><strong>Windows</strong>: run <code>windows\bootstrap.cmd</code> then <code>.venv\Scripts\python.exe -m corrector.desktop .</code> to create <strong><code>Antinode.lnk</code></strong>, or run <code>windows\build_web_exe.cmd</code> to freeze a standalone <code>Antinode.exe</code>.</li>
+</ul>
+<h3 id="troubleshooting">Troubleshooting</h3>
+<ul>
+<li><strong>Can't open <code>http://antinode.local</code>?</strong>
+<ul>
+<li>Try the Pi's IP address directly (e.g. <code>http://&lt;pi-ip&gt;</code> or <code>http://&lt;pi-ip&gt;:8080</code>), or click <strong><code>SCAN LAN</code></strong> in the top-right target engine switcher.</li>
+<li>Prefer Ethernet over Wi-Fi if your router isolates mDNS or if Pi Wi-Fi power-save drops idle connections.</li>
+</ul></li>
+<li><strong>No sound after setup?</strong>
+<ul>
+<li>Open <strong>System Setup</strong>, verify every speaker is mapped to a valid DAC Port (<code>Port 1 L</code>–<code>Port 4 R</code>), click <strong><code>Test</code></strong> on a speaker, and ensure you clicked <strong><code>Save &amp; Apply</code></strong>.</li>
+<li>Check <strong>Playback</strong> is in <strong><code>Corrected</code></strong> or <strong><code>Bypass</code></strong> (not <code>Standby</code>) and Master Output is not muted or at <code>-60 dB</code>.</li>
+</ul></li>
+<li><strong>Inspecting Pi service logs over SSH</strong>:
+<pre class="bash"><code>journalctl -u antinode-remote -f     # audio engine, routing, web UI
+journalctl -u antinode-display -f    # 7-inch touch screen renderer</code></pre></li>
+</ul>
+
+    </article>
+
+    <footer>
+      <span>Antinode — Mixed-Phase Room Correction</span>
+      <span><a href="index.html">← Back to Overview</a></span>
+    </footer>
+  </main>
+</body>
+</html>
