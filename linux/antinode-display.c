@@ -1267,6 +1267,58 @@ static void bar_meter(float x, float y, float w, float h, float frac, const char
 
 /* ================================================================= the modes */
 
+/* Cut `buf` until it fits `maxw` with "..." on the end. It needs 4 bytes to spare. */
+static void ellipsize(gfx_font *f, char *buf, float maxw)
+{
+    size_t m = strlen(buf);
+    while (m > 0 && gfx_text_w(f, buf) + gfx_text_w(f, "...") > maxw) buf[--m] = 0;
+    strcat(buf, "...");
+}
+
+/* Word-wrap into at most `maxlines` lines of `maxw`, breaking at spaces. Returns the y after the
+ * last line drawn. Out of lines, it ends on "..." rather than cutting a word in half -- the
+ * arbiter's `why` runs to a hundred characters and is worth reading whole where there is room. */
+static float text_wrapped(gfx_font *f, float x, float y, float maxw, float lh, int maxlines,
+                          const char *str, gfx_rgba c)
+{
+    const char *p = str;
+    char one[2] = { 0, 0 };
+    for (int line = 0; p && *p && line < maxlines; line++) {
+        while (*p == ' ') p++;
+        float w = 0.0f;
+        int n = 0, brk = -1;
+        while (p[n]) {
+            one[0] = p[n];
+            float cw = gfx_text_w(f, one);
+            if (w + cw > maxw) break;
+            w += cw;
+            if (p[n] == ' ') brk = n;
+            n++;
+        }
+        int take = (p[n] && brk > 0) ? brk : n;
+        if (take <= 0) take = 1;
+        char buf[256];
+        int m = take < (int)sizeof buf - 4 ? take : (int)sizeof buf - 4;
+        memcpy(buf, p, (size_t)m);
+        buf[m] = 0;
+        if (line == maxlines - 1 && p[take]) {
+            ellipsize(f, buf, maxw);
+        }
+        gfx_text(f, x, y, buf, c);
+        y += lh;
+        p += take;
+    }
+    return y;
+}
+
+/* The largest face that fits: a long profile name shrinks instead of running off the column. */
+static gfx_font *font_fit(gfx_font **fonts, int n, const char *str, float maxw)
+{
+    for (int i = 0; i < n; i++)
+        if (fonts[i] && gfx_text_w(fonts[i], str) <= maxw) return fonts[i];
+    return fonts[n - 1];
+}
+
 static void mode_bridge(const feed_snapshot *s)
 {
     const float MW = 604, MH = 453, MY = 74;
@@ -1276,11 +1328,21 @@ static void mode_bridge(const feed_snapshot *s)
     draw_vu(652, MY, MW, MH, S.vu_out, S.vu_out > (float)AND_VU_RED_FROM);
     gfx_line(24, MY + MH + 42, 1256, MY + MH + 42, 1.0f, C_BORDER_SOFT);
 
-    char buf[256];                        /* `why` alone can be 200 */
-    gfx_text(B34, 24, MY + MH + 100, s->source[0] ? s->source : "not playing", C_TEXT);
-    snprintf(buf, sizeof buf, "%s", s->why[0] ? s->why : "");
-    gfx_text(F20, 24, MY + MH + 136, buf, C_MUTED);
-    gfx_text_mid(B34, 640, MY + MH + 100, s->profile[0] ? s->profile : "-", C_ACCENT);
+    /* Three columns, and each text stays in its own: 24..464 the source, 480..800 the profile, the
+     * volume on the right. `why` is a sentence of up to 200 characters. On one line it ran 1000 px
+     * and was printed straight under the middle column. */
+    const float LW = 440, CW = 320;
+    gfx_font *big[] = { B34, B26, B20 }, *mid[] = { B34, B26, B20, B16 };
+    char buf[256];
+    snprintf(buf, sizeof buf, "%s", s->source[0] ? s->source : "not playing");
+    gfx_font *f = font_fit(big, 3, buf, LW);
+    if (gfx_text_w(f, buf) > LW) ellipsize(f, buf, LW);
+    gfx_text(f, 24, MY + MH + 100, buf, C_TEXT);
+    text_wrapped(F16, 24, MY + MH + 130, LW, 20, 3, s->why, C_MUTED);
+    snprintf(buf, sizeof buf, "%s", s->profile[0] ? s->profile : "-");
+    f = font_fit(mid, 4, buf, CW);
+    if (gfx_text_w(f, buf) > CW) ellipsize(f, buf, CW);
+    gfx_text_mid(f, 640, MY + MH + 100, buf, C_ACCENT);
     /* The profile is not the layout. Measured on the appliance: profile "7.1", routing "6.1",
      * programme actually driving "2.1" -- three different true facts, and showing only the first
      * had the panel reading "7.1" at somebody watching a 2.1 come out of the speakers. The one a
@@ -1377,51 +1439,6 @@ static const char *fault_line(const feed_snapshot *s, char *buf, size_t n)
     if (s->problem[0]) return s->problem;
     if (s->clipped > 0) { snprintf(buf, n, "%ld clipped samples", s->clipped); return buf; }
     return NULL;
-}
-
-/* Word-wrap into at most `maxlines` lines of `maxw`, breaking at spaces. Returns the y after the
- * last line drawn. Out of lines, it ends on "..." rather than cutting a word in half -- the
- * arbiter's `why` runs to a hundred characters and is worth reading whole where there is room. */
-static float text_wrapped(gfx_font *f, float x, float y, float maxw, float lh, int maxlines,
-                          const char *str, gfx_rgba c)
-{
-    const char *p = str;
-    char one[2] = { 0, 0 };
-    for (int line = 0; p && *p && line < maxlines; line++) {
-        while (*p == ' ') p++;
-        float w = 0.0f;
-        int n = 0, brk = -1;
-        while (p[n]) {
-            one[0] = p[n];
-            float cw = gfx_text_w(f, one);
-            if (w + cw > maxw) break;
-            w += cw;
-            if (p[n] == ' ') brk = n;
-            n++;
-        }
-        int take = (p[n] && brk > 0) ? brk : n;
-        if (take <= 0) take = 1;
-        char buf[256];
-        int m = take < (int)sizeof buf - 4 ? take : (int)sizeof buf - 4;
-        memcpy(buf, p, (size_t)m);
-        buf[m] = 0;
-        if (line == maxlines - 1 && p[take]) {
-            while (m > 0 && gfx_text_w(f, buf) + gfx_text_w(f, "...") > maxw) buf[--m] = 0;
-            strcat(buf, "...");
-        }
-        gfx_text(f, x, y, buf, c);
-        y += lh;
-        p += take;
-    }
-    return y;
-}
-
-/* The largest face that fits: a long profile name shrinks instead of running off the column. */
-static gfx_font *font_fit(gfx_font **fonts, int n, const char *str, float maxw)
-{
-    for (int i = 0; i < n; i++)
-        if (fonts[i] && gfx_text_w(fonts[i], str) <= maxw) return fonts[i];
-    return fonts[n - 1];
 }
 
 /* ---------------------------------------------------------------- COMPACT

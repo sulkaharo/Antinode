@@ -8,6 +8,7 @@ four times in one day here (AGENTS.md section 4, habit 4), so the stripper comes
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -76,7 +77,7 @@ def source(name: str) -> str:
 RENDER_PATH = ["draw_vu", "panel_spectrum", "panel_waterfall", "panel_spectrogram", "panel_gonio",
                "bar_meter", "cell_title", "mode_bridge", "mode_lab", "mode_spotlight",
                "mode_nowplaying", "mode_sleep", "push_history", "handle_touch",
-               "mode_compact", "compact_cell", "compact_panel_at", "text_wrapped", "font_fit",
+               "mode_compact", "compact_cell", "compact_panel_at", "text_wrapped", "font_fit", "ellipsize",
                "fault_line", "finish_gesture", "apply_hold",
                "mode_stage", "stage_update", "stage_trail", "st_dashed_circle", "st_pos", "st_col",
                "st_frac", "mode_haze", "haze_update", "hz_band_r", "hz_frac"]
@@ -364,3 +365,102 @@ def test_a_page_flip_is_completed_only_by_its_own_event():
     """
     probs = _flip_problems(source("antinode-display.c"))
     assert not probs, "; ".join(probs)
+
+
+#: DejaVu advance widths for ASCII 32..126, in 1/2048 em: the fonts the panel opens.
+_ADV = {
+    "regular": [651, 821, 942, 1716, 1303, 1946, 1597, 563, 799, 799, 1024, 1716, 651, 739, 651, 690,
+                1303, 1303, 1303, 1303, 1303, 1303, 1303, 1303, 1303, 1303, 690, 690, 1716, 1716, 1716, 1087,
+                2048, 1401, 1405, 1430, 1577, 1294, 1178, 1587, 1540, 604, 604, 1343, 1141, 1767, 1532, 1612,
+                1235, 1612, 1423, 1300, 1251, 1499, 1401, 2025, 1403, 1251, 1403, 799, 690, 799, 1716, 1024,
+                1024, 1255, 1300, 1126, 1300, 1260, 721, 1300, 1298, 569, 569, 1186, 569, 1995, 1298, 1253,
+                1300, 1300, 842, 1067, 803, 1298, 1212, 1675, 1212, 1212, 1075, 1303, 690, 1303, 1716],
+    "bold": [713, 934, 1067, 1716, 1425, 2052, 1786, 627, 936, 936, 1071, 1716, 778, 850, 778, 748,
+                1425, 1425, 1425, 1425, 1425, 1425, 1425, 1425, 1425, 1425, 819, 819, 1716, 1716, 1716, 1188,
+                2048, 1585, 1561, 1503, 1700, 1399, 1399, 1681, 1714, 762, 762, 1587, 1305, 2038, 1714, 1741,
+                1501, 1741, 1577, 1475, 1397, 1663, 1585, 2259, 1579, 1483, 1485, 936, 748, 936, 1716, 1024,
+                1024, 1382, 1466, 1214, 1466, 1389, 891, 1466, 1458, 702, 702, 1362, 702, 2134, 1458, 1407,
+                1466, 1466, 1010, 1219, 979, 1458, 1335, 1892, 1321, 1335, 1192, 1458, 748, 1458, 1716],
+}
+
+_FOOTER_HARNESS = r"""
+#include <stdio.h>
+#include <string.h>
+#include <stdbool.h>
+#include "display-feed.h"
+typedef struct { int px; const int *adv; } gfx_font;
+typedef struct { float r, g, b, a; } gfx_rgba;
+static const int REG[95] = {%s}, BOLD[95] = {%s};
+#define FONT(n, px, t) static gfx_font n##_ = { px, t }, *n = &n##_;
+FONT(F13,13,REG) FONT(F16,16,REG) FONT(F20,20,REG) FONT(F26,26,REG) FONT(F34,34,REG)
+FONT(B16,16,BOLD) FONT(B20,20,BOLD) FONT(B26,26,BOLD) FONT(B34,34,BOLD)
+static gfx_rgba C_MUTED, C_TEXT, C_ACCENT, C_WARNING, C_BORDER_SOFT, C_DANGER;
+static struct { float vu_in, vu_out; } S;
+#define AND_VU_RED_FROM 0
+static float gfx_text_w(gfx_font *f, const char *s) {
+    float w = 0;
+    for (; *s; s++) w += (float)f->adv[(*s < 32 || *s > 126 ? '?' : *s) - 32] * f->px / 2048.0f;
+    return w;
+}
+static void gfx_text(gfx_font *f, float x, float y, const char *s, gfx_rgba c) {
+    (void)c;
+    if (*s) printf("%%.1f %%.1f %%.1f %%.1f %%s\n", x, x + gfx_text_w(f, s), y - 0.76f * f->px, y + 0.24f * f->px, s);
+}
+static void gfx_text_mid(gfx_font *f, float x, float y, const char *s, gfx_rgba c) { gfx_text(f, x - gfx_text_w(f, s) / 2, y, s, c); }
+static void gfx_text_right(gfx_font *f, float x, float y, const char *s, gfx_rgba c) { gfx_text(f, x - gfx_text_w(f, s), y, s, c); }
+static void gfx_line(float a, float b, float c, float d, float w, gfx_rgba k) { (void)a; (void)b; (void)c; (void)d; (void)w; (void)k; }
+static void draw_vu(float x, float y, float w, float h, float v, bool p) { (void)x; (void)y; (void)w; (void)h; (void)v; (void)p; }
+"""
+
+_FOOTERS = {
+    # the appliance on 2026-12-26, when docs/screens/panel-bridge.png was captured
+    "analog direct": ("HDMI", "analog direct: the engine captures the HDMI extractor on the ADC, so the "
+                      "TV is not in the audio path", "7.1"),
+    "and the input is silent": ("HDMI", "analog direct: the engine captures the HDMI extractor on the ADC, "
+                                "so the TV is not in the audio path; the input is silent",
+                                "Living Room 7.1 (Vocal clarity)"),
+    "as long as the feed allows": ("W" * 63, "word " * 39, "W" * 95),
+}
+
+
+def _real_function(src: str, name: str) -> str:
+    """A function's text as written, strings included; "" when the source has no such function."""
+    bare = strip_c(src)
+    m = re.search(r"^static [^;{}\n]*\b" + name + r"\s*\([^;{]*\)\s*\{", bare, re.M)
+    return src[m.start():bare.index("\n}\n", m.start()) + 3] if m else ""
+
+
+@pytest.mark.parametrize("case", _FOOTERS)
+def test_the_bridge_footer_never_prints_over_itself(case, tmp_path):
+    """Two lines of the footer shared one baseline: the source's explanation, 1000 px of it, ran
+    straight under the status in the middle. It shipped in the README's own screenshot."""
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        pytest.skip("no C compiler here")
+    with open(os.path.join(LINUX, "antinode-display.c")) as f:
+        src = f.read()
+    funcs = "\n".join(_real_function(src, n) for n in ("ellipsize", "text_wrapped", "font_fit", "mode_bridge"))
+    source_name, why, profile = _FOOTERS[case]
+    main = """int main(void) { static feed_snapshot s;
+      snprintf(s.source, sizeof s.source, "%%s", "%s"); snprintf(s.why, sizeof s.why, "%%s", "%s");
+      snprintf(s.profile, sizeof s.profile, "%%s", "%s"); strcpy(s.run_mode, "corrected");
+      strcpy(s.playing_layout, "2.1"); strcpy(s.full_layout, "6.1"); s.narrowed = true; s.volume_db = -60.5;
+      mode_bridge(&s); return 0; }""" % (source_name, why, profile)
+    head = _FOOTER_HARNESS % tuple(",".join(map(str, _ADV[k])) for k in ("regular", "bold"))
+    c, exe = tmp_path / "footer.c", tmp_path / "footer"
+    c.write_text(head + funcs + main)
+    r = subprocess.run([cc, "-std=gnu11", "-Wno-unused", "-I", LINUX, "-o", str(exe), str(c)],
+                       capture_output=True, text=True)
+    if r.returncode and "xcrun" in r.stderr:
+        pytest.skip("the compiler itself does not run here")
+    assert r.returncode == 0, r.stderr
+    out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
+    texts = [(*map(float, line.split(" ", 4)[:4]), line.split(" ", 4)[4]) for line in out.splitlines()]
+    footer = [t for t in texts if t[3] > 560]
+    assert len(footer) >= 6, out
+    for x0, x1, _y0, y1, text in footer:
+        assert x0 >= 23 and x1 <= 1257 and y1 <= 716, f"off the screen: {text!r} {x0}..{x1}, down to {y1}"
+    for i, a in enumerate(footer):
+        for b in footer[i + 1:]:
+            apart = a[1] + 12 <= b[0] or b[1] + 12 <= a[0] or a[3] <= b[2] + 1 or b[3] <= a[2] + 1
+            assert apart, f"{a[4]!r} (x {a[0]}..{a[1]}) prints over {b[4]!r} (x {b[0]}..{b[1]})"
