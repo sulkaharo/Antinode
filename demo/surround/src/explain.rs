@@ -1264,7 +1264,6 @@ impl Film {
             b.poly3(&px, &p, 6.0, al(hot(ACCENT, 2.0), end), 0.5);
             top.text(fl, LIGHT, 92, 960.0 - fl.width(LIGHT, 92, 10.0, "ANTINODE") * 0.5, 650.0, 10.0, "ANTINODE", al(TEXT, end));
             self.centre(&mut top, MED, 54, 960.0, 745.0, "2.0 to 7.1. Low latency, safe for TV and films.", al(ACCENT, smooth((t - z.0 - 2.0) / 0.8)));
-            self.centre(&mut top, MED, 30, 960.0, 805.0, "Runs on Raspberry Pi, Mac and Windows", al(TEXT, smooth((t - z.0 - 3.0) / 0.8)));
             let n = smooth((t - z.1 - 0.6) / 0.8);
             self.centre(&mut top, REG, 24, 960.0, 936.0, "The room is a real living room, measured at three seats.", al(SOFT, n));
             self.centre(&mut top, REG, 24, 960.0, 972.0, "Everything after correction is calculated from that measurement.", al(SOFT, n));
