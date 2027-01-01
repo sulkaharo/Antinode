@@ -36,43 +36,6 @@ _SCRATCH = tempfile.mkdtemp(prefix="corrector-tests-")
 os.environ["CORRECTOR_HOME"] = _SCRATCH
 
 
-import pytest
-
-
-@pytest.fixture(autouse=True)
-def _isolate_ui_state():
-    """Give every test the UI singleton as it found it.
-
-    `gui_core.U` is one mutable object shared by the whole desktop, and tests set fields on it
-    directly because that is the only way to put a view in a particular state. Nothing put them
-    back, so a test's setup leaked into every test that ran after it -- and which tests those were
-    depended on collection order, so the suite's answer depended on which files were selected.
-
-    Two of those landed within an hour on 2026-09-06, both passing alone and failing in the suite:
-
-    * `test_routing_view_renders_a_default_config` counted nine strips where it had set two -- 4
-      inputs and 5 outputs, which is this machine's own `hardware.json`, arriving through a
-      periodic refresh;
-    * `test_every_response_curve_shares_one_reference_level` looked up the subwoofer's curve and
-      got a main's, because channel labels now come from the routing and a leaked `engine_hw`
-      named that channel something else.
-
-    Neither was a fault in the code under test. Both cost more time than the slow tests everyone
-    complains about, because a failure that depends on ordering is not reproducible from its own
-    message.
-
-    A shallow copy is enough: tests assign whole objects to these fields rather than mutating them
-    in place, and a deep copy of the design state would be slower than the tests it protects.
-    """
-    from corrector.gui_core import U
-    before = dict(U.__dict__)
-    try:
-        yield
-    finally:
-        U.__dict__.clear()
-        U.__dict__.update(before)
-
-
 # -- no test waits on a name resolver ----------------------------------------------------------
 #
 # Tests name hosts that do not exist -- `pi.local`, `antinode.local` -- because that is what the

@@ -38,46 +38,6 @@ def home(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_the_appliances_own_play_path_sets_every_field_the_desktop_sends():
-    """A Playback built by the appliance must not be missing a field the desktop's carries.
-
-    `remote_play._play` builds the same `Playback` the desktop sends, from the appliance's own
-    profile store and `hardware.json` -- that is the whole ownership model, and it works for
-    thirteen of the fifteen fields. This asserts the LIST, read out of the source of both builders,
-    so a field added to one and not the other is caught when it is added rather than when a room
-    sounds different.
-
-    Read with `ast` and not by calling either: `_play` needs a store, a routing and an engine.
-    """
-    import ast
-
-    from tests.split_modules import SRC
-
-    def fields_set_by(module, func):
-        tree = ast.parse(open(os.path.join(SRC, module), encoding="utf-8").read())
-        fn = next(n for n in ast.walk(tree)
-                  if isinstance(n, ast.FunctionDef) and n.name == func)
-        for call in ast.walk(fn):
-            if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "Playback":
-                return {kw.arg for kw in call.keywords if kw.arg}
-        raise AssertionError(f"{module}:{func} no longer constructs a Playback")
-
-    appliance = fields_set_by("remote_play.py", "_play")
-    desktop = fields_set_by("gui_workers.py", "_camilla_worker")
-
-    # Fields the desktop legitimately owns: they describe THIS machine or a design not yet saved.
-    #
-    # `bass` is here on the strength of a measurement, not an opinion: `runtime_local.start` sets
-    # `pb.bass = None` whenever a routing is present, because the routing's own crossovers already
-    # do bass management and applying both reproduces the band twice. The appliance always has a
-    # routing, so the field is inert there by construction.
-    DESKTOP_ONLY = {"capture_loopback", "capture", "output", "hw", "in_channels", "volume", "bass"}
-    missing = sorted(desktop - appliance - DESKTOP_ONLY)
-    assert not missing, (
-        f"the desktop sends {missing} and the appliance's own play path does not set them, so a "
-        f"Pi-only resume plays with the default instead. Either the appliance should read the "
-        f"value from its own store (docs/agent-todo.md D3), or the field belongs in DESKTOP_ONLY "
-        f"above with a reason.")
 
 
 def test_the_makeup_gain_is_an_appliance_fact_and_survives_the_desktop_going_away(home):

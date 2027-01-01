@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from corrector.gui_workers import (  # noqa: E402
+from corrector.pinknoise import (  # noqa: E402
     SWEEP_CEIL_DBFS, SWEEP_FLOOR_DBFS, SWEEP_OVER_PROBE_DB, sweep_level_dbfs)
 
 

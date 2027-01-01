@@ -53,22 +53,15 @@ def service_source() -> str:
 #: The desktop app's modules, in dependency order (bottom first). `gui_imgui.py` is still the
 #: largest and is being split the same way `remote.py` was; `gui_plots.py` is the first piece out,
 #: taking the seam `gui_imgui.__getattr__` has named since the feature tabs were extracted.
-GUI_MODULES = (
-    "gui_theme.py", "gui_util.py", "gui_icons.py", "gui_widgets.py", "gui_core.py",
-    "gui_hardware.py", "gui_data.py", "gui_plots.py", "gui_workers.py", "gui_imgui.py",
-    "gui_feat_correct.py", "gui_feat_diagnose.py", "gui_feat_measure.py", "gui_feat_playback.py",
-    "gui_feat_profiles.py", "gui_feat_remote.py", "gui_feat_routing.py", "gui_feat_suite.py",
-)
+GUI_MODULES = ()
 
 
 def gui_source(*names: str) -> str:
-    """Every line of the desktop app, or of the modules named. Same reasoning as `service_source`.
-
-    Most callers want the default: a guard that asks "does any curve path level itself by hand?"
-    is asking about the whole app, and the answer stopped being in one file on 2026-08-29.
-    """
+    """Retired legacy ImGui modules (empty)."""
     out = []
     for name in (names or GUI_MODULES):
-        with open(os.path.join(SRC, name), encoding="utf-8") as fh:
-            out.append(f"# ==== {name} ====\n" + fh.read())
+        p = os.path.join(SRC, name)
+        if os.path.isfile(p):
+            with open(p, encoding="utf-8") as fh:
+                out.append(f"# ==== {name} ====\n" + fh.read())
     return "\n".join(out)

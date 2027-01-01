@@ -501,16 +501,6 @@ def test_attenuated_cards_are_raised_automatically_before_measuring():
 
 
 
-def test_the_wizard_aligns_the_engine_not_whatever_routing_displays():
-    """Routing can be showing this computer while the ENGINE is a Pi. Sizing the measurement from
-    the displayed config meant a 2-channel desktop config was used to align a 2.1 appliance."""
-    import inspect
-    from corrector import gui_imgui as G
-    src = inspect.getsource(G._sync_worker)
-    assert "eng.get_config()" in src, "the wizard must read the ENGINE's routing"
-    i_cfg = src.index("cfg = ")
-    assert "U.hw" not in src[:src.index("run_alignment")], \
-        "no part of the measurement may be sized from the displayed config"
 
 
 
@@ -701,21 +691,6 @@ def test_the_level_check_analysis_is_not_quadratic():
     assert sweep.probe_levels(rec, probe) == levels, "an unshared search must find the same offset"
 
 
-def test_the_wizards_explanations_wrap():
-    """The bug this guards: "the error messages about too low volume don't wrap to fit the wizard
-    panel". imgui's BulletText measures with wrapping off and renders with no wrap width, so a
-    push_text_wrap_pos around it does nothing and the long lines -- which are long precisely because
-    they explain what to fix -- ran off the side of the modal."""
-    import glob
-    import os
-    import inspect
-    from corrector import gui_widgets
-    pkg = os.path.dirname(os.path.abspath(gui_widgets.__file__))
-    for path in sorted(glob.glob(os.path.join(pkg, "gui*.py"))):
-        src = open(path, encoding="utf-8").read()
-        assert "imgui.bullet_text(" not in src, f"{os.path.basename(path)} still uses bullet_text"
-    body = inspect.getsource(gui_widgets._bullet)
-    assert "push_text_wrap_pos" in body and "text_unformatted" in body
 
 
 def test_the_loudest_test_level_is_the_users_choice_and_cannot_lie():
@@ -884,184 +859,10 @@ def test_a_dead_channel_is_named_by_its_output_not_its_group_index():
                                      groups=[], fs=48000), 1) == "group 1"
 
 
-def test_the_correction_measurement_is_sized_by_the_engine_not_the_open_tab():
-    """Reported as: "correction measuring uses the speaker setup that's in the active Routing tab
-    rather than the setup on the selected output device ... I need to change to be viewing the
-    Antinode 2.1 in order to see 2.1 for measuring."
-
-    U.n_channels follows whichever instance the Routing tab shows, so with the Mac's 2.0 on screen a
-    2.1 appliance was measured as two channels and the subwoofer was never swept. Whose speakers are
-    being measured is not a function of what is on screen."""
-    import inspect
-    from corrector import gui_imgui
-    cap = inspect.getsource(gui_imgui._capture_worker)
-    assert "_engine_out_channels()" in cap, "the channel count must come from the engine"
-    assert "range(U.n_channels)" not in cap, "not from the tab that happens to be open"
-    # The accessor lives in gui_core with RT()/REC()/HW_RT() -- one place that knows which machine
-    # a fact is about, rather than each worker deciding.
-    from corrector import gui_core
-    fn = inspect.getsource(gui_core.engine_routing)
-    assert "RT().get_config()" in fn, "ask the machine that drives the speakers"
-    assert "hw_host" in fn and "remote_host" in fn, (
-        "U.hw is the right answer only when the tab IS the engine's machine")
 
 
-def test_a_measurement_is_sized_by_the_engine_at_every_hop():
-    """The test that should have existed before anyone was told measuring handles N channels.
-
-    The algorithms always did -- passbands, the graph solve and staggered_excitation are all written
-    for N. What was stereo was the WIRING: the channel count came from U.n_channels, which follows
-    whichever instance the Routing tab has open, so with the Mac's 2.0 on screen a 2.1 appliance was
-    measured as two channels and the subwoofer never swept. Every component was N-channel and the
-    chain was not, which no per-component test could catch.
-
-    So this walks the count through every hop with the Mac on screen and a 2.1 on the host, and
-    asserts the three sides agree: what the capture worker measures, what the appliance plays, and
-    what the analysis slices. Stubs stand in for the network and the microphone -- it proves the
-    wiring, not the acoustics.
-    """
-    from corrector import gui_core, gui_imgui, gui_workers
-    from corrector.gui_core import U
-    from corrector.hardware import Crossover, HardwareConfig, Send, Strip
-
-    mac = HardwareConfig(inputs=2, outputs=2, strips=[
-        Strip(out=0, sends=[Send(input=0)], device="Speakers", device_channel=0),
-        Strip(out=1, sends=[Send(input=1)], device="Speakers", device_channel=1)]).normalise()
-    pi = HardwareConfig(inputs=2, outputs=3, strips=[
-        Strip(out=0, name="FL", sends=[Send(input=0)], device="hw:Audio", device_channel=0),
-        Strip(out=1, name="FR", sends=[Send(input=1)], device="hw:Audio", device_channel=1),
-        Strip(out=2, name="Sub", sends=[Send(input=0), Send(input=1)], device="hw:Audio_1",
-              device_channel=0, lowpass=Crossover(freq=80.0, order=4))]).normalise()
-
-    class FakeRT:
-        def get_config(self):
-            return pi
-
-    def appliance_would_play(groups):
-        """remote.play_sweep_hotswap's grouping rule, which is what actually reaches the speakers."""
-        outs = sorted(int(s.out) for s in pi.strips)
-        g = [[int(c) for c in grp if int(c) in outs] for grp in (groups or [])]
-        return [x for x in g if x] or [[o] for o in outs]
-
-    saved = (U.hw, U.hw_host, U.remote_host, U.n_channels, U.engine_hw,
-             gui_core.RT, gui_workers.RT, U.measure_mixed)
-    try:
-        gui_core.RT = gui_workers.RT = lambda: FakeRT()
-        U.hw, U.hw_host, U.remote_host = mac, "", "antinode.local:8080"
-        U.n_channels, U.engine_hw, U.measure_mixed = 2, None, False
-
-        assert gui_core.engine_out_channels() == 3, "the host's outputs, not the tab's"
-        n_out = gui_imgui._engine_out_channels()
-        groups = [[c] for c in range(n_out)]
-        assert n_out == 3 and groups == [[0], [1], [2]]
-        assert appliance_would_play(groups) == groups, "the host must play what the analysis slices"
-
-        # Mixed mode adds a stereo pair, and that has to survive the round trip too -- the hot-swap
-        # focus used to excite one output at a time regardless, silently misreading every segment.
-        mixed = groups + [[0, 1]]
-        assert appliance_would_play(mixed) == mixed
-
-        # An 8-channel host is not a special case; nothing in the chain is written for three.
-        wide = HardwareConfig(inputs=2, outputs=8, strips=[
-            Strip(out=c, sends=[Send(input=c % 2)], device="hw:Eight", device_channel=c)
-            for c in range(8)]).normalise()
-
-        class WideRT:
-            def get_config(self):
-                return wide
-
-        gui_core.RT = gui_workers.RT = lambda: WideRT()
-        assert gui_core.engine_out_channels() == 8
-        assert gui_imgui._engine_out_channels() == 8
-    finally:
-        (U.hw, U.hw_host, U.remote_host, U.n_channels, U.engine_hw,
-         gui_core.RT, gui_workers.RT, U.measure_mixed) = saved
 
 
-def test_the_design_adopts_the_layout_of_the_system_it_measured():
-    """Reported as: "the sub seems to just labeled 2 and is rendered as if its full range".
-
-    Sizing the MEASUREMENT from the engine was only half the fix. The design's own idea of the system
-    -- how many channels, which is the sub, whether bass management applies -- still came from
-    U.layout, which follows the Routing tab. So a 2.1 measured into a 2.0 design produced a third
-    channel with no name (layouts.get("2.0").label(2) is literally "2") and no role, drawn and
-    corrected as a full-range main.
-    """
-    from corrector import gui_core, gui_imgui, gui_workers, layouts
-    from corrector.gui_core import U
-    from corrector.hardware import Crossover, HardwareConfig, Send, Strip
-
-    assert layouts.get("2.0").label(2) == "2", "the premise: an out-of-range channel has no name"
-
-    pi = HardwareConfig(inputs=2, outputs=3, strips=[
-        Strip(out=0, name="FL", role="main", sends=[Send(input=0)],
-              device="hw:Audio", device_channel=0),
-        Strip(out=1, name="FR", role="main", sends=[Send(input=1)],
-              device="hw:Audio", device_channel=1),
-        Strip(out=2, name="Sub", role="sub", sends=[Send(input=0)], device="hw:Audio_1",
-              device_channel=1, lowpass=Crossover(freq=80.0, order=4))]).normalise()
-
-    class FakeRT:
-        def get_config(self):
-            return pi
-
-    saved = (U.n_channels, U.layout, U.bass_enabled, U.sub_channel, U.hw_host, U.remote_host,
-             U.engine_hw, gui_core.RT, gui_workers.RT, gui_workers._save_settings, U.status)
-    try:
-        gui_core.RT = gui_workers.RT = lambda: FakeRT()
-        gui_workers._save_settings = lambda: None
-        U.hw_host, U.remote_host, U.engine_hw = "", "127.0.0.1:9", None
-        U.n_channels, U.layout, U.bass_enabled, U.sub_channel = 2, "2.0", False, 2
-
-        gui_imgui._adopt_engine_layout(gui_imgui._engine_out_channels())
-
-        assert U.n_channels == 3 and U.layout == "2.1"
-        assert U.bass_enabled is True, "a sub is bass-managed, not a third main"
-        assert U.sub_channel == 2
-        lay = layouts.get(U.layout)
-        assert [lay.label(c) for c in range(3)] == ["FL", "FR", "SUB"], "the sub has a name now"
-
-        # The sub's ROLE comes from the engine's own strips, not from assuming which index it is.
-        moved = HardwareConfig(inputs=2, outputs=3, strips=[
-            Strip(out=0, name="Sub", role="sub", sends=[Send(input=0)],
-                  device="hw:Audio_1", device_channel=0, lowpass=Crossover(freq=80.0, order=4)),
-            Strip(out=1, name="FL", role="main", sends=[Send(input=0)],
-                  device="hw:Audio", device_channel=0),
-            Strip(out=2, name="FR", role="main", sends=[Send(input=1)],
-                  device="hw:Audio", device_channel=1)]).normalise()
-
-        class MovedRT:
-            def get_config(self):
-                return moved
-
-        gui_core.RT = gui_workers.RT = lambda: MovedRT()
-        U.n_channels, U.engine_hw = 2, None
-        gui_imgui._adopt_engine_layout(3)
-        assert U.sub_channel == 0, "the sub is where the routing says it is"
-
-        # Idempotent when the engine already agrees: no state churn, no saved settings. This runs
-        # from the poller now, so writing on every call would save settings several times a second.
-        saves = []
-        gui_workers._save_settings = lambda: saves.append(1)
-        gui_core.RT = gui_workers.RT = lambda: FakeRT()      # sub back on channel 2
-        U.n_channels, U.layout, U.bass_enabled, U.sub_channel, U.engine_hw = 3, "2.1", True, 2, None
-        before = (U.layout, U.bass_enabled, U.sub_channel)
-        gui_imgui._adopt_engine_layout(3)
-        assert (U.layout, U.bass_enabled, U.sub_channel) == before
-        assert saves == [], "an unchanged answer must not be written back"
-
-        # ...but a STALE layout is corrected even when the channel count already matches, which is
-        # the case that matters at startup: U.layout is restored from settings and describes
-        # whichever tab was open when the app last closed, not the engine. Left at "2.0" on a 2.1
-        # appliance, _layout().has_sub is False, bass management forces itself off and the crossover
-        # control is never drawn -- "looks like I can't even configure the bass crossover frequency".
-        U.n_channels, U.layout, U.bass_enabled, U.engine_hw = 3, "2.0", False, None
-        gui_imgui._adopt_engine_layout(3)
-        assert (U.layout, U.bass_enabled) == ("2.1", True), (U.layout, U.bass_enabled)
-        assert saves, "a real change is persisted"
-    finally:
-        (U.n_channels, U.layout, U.bass_enabled, U.sub_channel, U.hw_host, U.remote_host,
-         U.engine_hw, gui_core.RT, gui_workers.RT, gui_workers._save_settings, U.status) = saved
 
 
 def test_an_excitation_is_written_at_the_rate_the_device_runs_at():
@@ -1207,57 +1008,6 @@ def test_a_band_limited_output_is_timed_inside_the_band_it_shares():
     assert 2 not in _got2 and any("no other output shares" in nt for nt in alone), alone
 
 
-def test_every_response_curve_shares_one_reference_level():
-    """Reported as: "from the graph it looks like the sub is plotted 40 dB higher on the axis than
-    intended". Measured on the capture it came from: 44.7 dB.
-
-    Each curve was shifted so that ITS OWN median across 200-2000 Hz sat at 0 dB. For a subwoofer that
-    band is the stopband -- nothing is there -- so the whole curve was lifted by however far down its
-    stopband happened to be, and its 25 Hz output plotted level with the mains' midrange. Worse than
-    ugly: a crossover is a statement about the RELATIVE level of two outputs, and per-curve
-    normalisation destroys precisely that, so there was no way to see where the sub and mains cross.
-    """
-    import numpy as np
-    from scipy.signal import butter, sosfiltfilt
-
-    from corrector import gui_imgui as g
-
-    fs = 48000
-    n = int(0.5 * fs)
-    rng = np.random.default_rng(7)
-    main = np.zeros(n)
-    main[240] = 1.0
-    main[241:2000] += rng.standard_normal(1759) * 0.01
-    sub = sosfiltfilt(butter(4, 80.0 / (fs / 2), btype="lowpass", output="sos"), main) * 1.0
-
-    saved = (g.U.fs, g.U.groups, g.U.positions, g.U.fr)
-    try:
-        g.U.fs = fs
-        g.U.groups = [[0], [1], [2]]
-        g.U.positions = {0: {0: main, 1: main.copy(), 2: sub}}
-        g._compute_fr()
-        curves = {lab: (f, sm) for lab, (f, sm) in g.U.fr.items()}
-        assert len(curves) == 3, curves.keys()
-
-        def at(label, hz):
-            f, sm = curves[label]
-            return float(sm[int(np.argmin(np.abs(f - hz)))])
-
-        sub_label = [k for k in curves if k not in ("FL", "FR", "0", "1")][0]
-        # The mains define the reference, so they sit near 0 dB in the reference band...
-        for m in ("0", "FL"):
-            if m in curves:
-                assert abs(at(m, 1000)) < 6.0, at(m, 1000)
-        # ...and the sub is far BELOW them there, which is the whole point.
-        assert at(sub_label, 1000) < -25.0, (
-            f"the sub plots at {at(sub_label, 1000):.1f} dB at 1 kHz; it reproduces nothing there")
-        # In its own passband it is comparable to the mains, so the crossover is visible.
-        assert abs(at(sub_label, 40) - at("0" if "0" in curves else "FL", 40)) < 12.0
-        # And it rolls off: well down by 300 Hz, further by 3 kHz.
-        assert at(sub_label, 300) < at(sub_label, 50) - 15.0
-        assert at(sub_label, 3000) < at(sub_label, 300)
-    finally:
-        g.U.fs, g.U.groups, g.U.positions, g.U.fr = saved
 
 
 def test_a_response_plot_does_not_depend_on_how_loud_the_sweep_was():
@@ -1300,21 +1050,6 @@ def test_a_response_plot_does_not_depend_on_how_loud_the_sweep_was():
     assert abs(float(np.median((pred - meas))) - 6.0) < 1e-9
 
 
-def test_one_owner_for_the_display_reference():
-    """Seven places subtracted "the median of 200-2000 Hz" independently, so fixing the subwoofer's
-    plot in one of them put the Correct tab's before/after out of step with the Measure tab's. The
-    display paths go through analyze.reference_level now."""
-    from tests.split_modules import gui_source
-
-    # The whole app, not `gui_imgui` alone. This read `inspect.getsource(gui_imgui)` until the
-    # curve code moved to `gui_plots` on 2026-08-29, and then went green while looking at a module
-    # that no longer contained a single one of the paths it is about -- the same silent narrowing
-    # the service guards were given `service_source()` for a week earlier.
-    src = gui_source()
-    # The display paths must not hand-roll it any more.
-    assert "np.median(db[(f >= 200) & (f <= 2000)])" not in src
-    assert "mean_db -= np.median(mean_db[(f >= 200) & (f <= 2000)])" not in src
-    assert src.count("reference_level(") >= 3, "the curve paths should share the one helper"
 
 
 def test_a_measurement_does_not_depend_on_where_the_music_comes_from(monkeypatch):

@@ -107,11 +107,11 @@ def _read_profile_meta(name: str) -> dict:
 def _profile_freshness(meta: dict) -> tuple[bool, list[str]]:
     """Single source of truth for whether a saved profile was built by older code."""
     try:
-        from .gui_data import _code_stamp
+        from .fingerprint import code_stamp
         saved = meta.get("code_stamp")
         if not isinstance(saved, dict) or not saved:
             return False, []
-        cur = _code_stamp()
+        cur = code_stamp()
         changed = [k for k, v in cur.items() if saved.get(k) and saved.get(k) != v]
         return bool(changed), changed
     except Exception:
@@ -363,6 +363,7 @@ class AppBridge:
                 "realization": real,
                 "usage": usage,
                 "usage_label": usage_label,
+                "lf_modes": bool(meta.get("lf_modes") or meta.get("lf_mimo")),
                 "latency": latency,
                 "fs": int(meta.get("fs") or 48000),
                 "channels": n_ch,
@@ -693,6 +694,8 @@ class AppBridge:
                     usage = "movies_music" if realization.startswith("parallel") else "music"
                 save_name = str(body.get("save_name") or "").strip()
                 push_to_pi = bool(body.get("push", False))
+                lf_mode_control = bool(body.get("lf_mode_control", False))
+                lf_xo_hz = float(body.get("lf_xo_hz", 120.0))
 
                 _tick(0.05, "load", f"Loading measurement '{meas_name}'...")
                 positions, groups, arrivals, fs, cal_path, _lat = _store.load_measurement(meas_name)
@@ -722,15 +725,19 @@ class AppBridge:
                     role_by_ch=role_by_ch,
                     name_by_ch=name_by_ch,
                     crossover_hz_by_ch=xo_by_ch,
+                    lf_mode_control=lf_mode_control,
+                    lf_xo_hz=lf_xo_hz,
                     on_progress=_tick,
                 )
                 corrs = out["corrs"]
                 delays = out["delays"]
                 cap_by_ch = out["cap_by_ch"]
                 mask_by_ch = out["mask_by_ch"]
+                lf_modes = out.get("lf_modes")
+                lf_report = out.get("lf_report")
                 ba = out["before_after"]
 
-                from .gui_data import _code_stamp
+                from .fingerprint import code_stamp
                 meta_out = {
                     "fs": int(fs),
                     "n_channels": len(corrs),
@@ -741,10 +748,11 @@ class AppBridge:
                     "usage": usage,
                     "source": meas_name,
                     "created": time.strftime("%Y-%m-%d"),
-                    "code_stamp": _code_stamp(),
+                    "code_stamp": code_stamp(),
                     "delays": {str(k): round(float(v), 3) for k, v in (delays or {}).items()},
                     "cap": {str(k): v for k, v in cap_by_ch.items()},
                     "crossover_align": out.get("crossover_align"),
+                    "lf_report": lf_report,
                     "ba": ba,
                 }
                 self._last_design = {
@@ -758,6 +766,7 @@ class AppBridge:
                     "max_boost": max_boost,
                     "cap_by_ch": cap_by_ch,
                     "mask_by_ch": mask_by_ch,
+                    "lf_modes": lf_modes,
                     "fs": fs,
                     "role_by_ch": role_by_ch,
                     "name_by_ch": name_by_ch,
@@ -769,7 +778,7 @@ class AppBridge:
 
                 if save_name and corrs:
                     _tick(0.92, "save", f"Saving profile '{save_name}'...")
-                    _store.save_profile(save_name, corrs, meta_out)
+                    _store.save_profile(save_name, corrs, meta_out, lf_modes=lf_modes)
                     self._sync_cache = (0.0, "", {})
                     if push_to_pi and self.host:
                         _tick(0.96, "save", f"Sending '{save_name}' to {self.host}...")
@@ -794,6 +803,7 @@ class AppBridge:
                     "before_after": ba,
                     "saved": save_name,
                     "channels": len(corrs),
+                    "lf_report": lf_report,
                     "elapsed_s": elapsed,
                 }
             except Exception as e:
@@ -925,7 +935,7 @@ class AppBridge:
     def _sweep_level_for_probe(probe_dbfs: float | None) -> float | None:
         if probe_dbfs is None:
             return None
-        from .gui_workers import sweep_level_dbfs
+        from .pinknoise import sweep_level_dbfs
         return round(float(sweep_level_dbfs(float(probe_dbfs))), 1)
 
     def set_surround_steer(self, enabled: bool) -> dict:
@@ -1605,7 +1615,10 @@ class AppBridge:
                 save_nm = str(self._last_design.get("save_name") or "").strip()
                 if save_nm:
                     try:
-                        _store.save_profile(save_nm, self._last_design["corrs"], self._last_design["meta"])
+                        _store.save_profile(
+                            save_nm, self._last_design["corrs"], self._last_design["meta"],
+                            lf_modes=self._last_design.get("lf_modes"),
+                        )
                         if self.host:
                             transfer(self._local, self.rt(), save_nm, play=True)
                         else:
@@ -1912,7 +1925,7 @@ class AppBridge:
         pushed = False
         push_err = ""
         if save_name:
-            _store.save_profile(save_name, refined, meta_out)
+            _store.save_profile(save_name, refined, meta_out, lf_modes=last.get("lf_modes"))
             last["save_name"] = save_name
             self._sync_cache = (0.0, "", {})
             if self.host:

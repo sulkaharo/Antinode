@@ -85,12 +85,3 @@ def test_the_choice_is_a_stored_setting_not_a_mixer_poke():
     assert HardwareConfig.stereo().capture_source == "", "empty means leave the card alone"
 
 
-def test_the_routing_tab_offers_the_picker():
-    """Exposed where the capture device is chosen, since it is part of choosing it."""
-    import pathlib
-    src = (pathlib.Path(__file__).resolve().parent.parent / "src" / "corrector"
-           / "gui_feat_routing.py").read_text()
-    assert "_capture_source_options" in src
-    assert "Capture input on that card" in src
-    # Changing card must clear the choice: a different card's selector is a different question.
-    assert 'cfg.capture_source = ""' in src

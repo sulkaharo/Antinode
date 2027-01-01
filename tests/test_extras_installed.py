@@ -22,7 +22,7 @@ import pytest
 #: extra -> the module it is there to provide, as pyproject.toml declares them.
 EXTRAS = {
     "hw": "sounddevice",
-    "gui": "imgui_bundle",
+    "gui": "webview",
     "ha": "paho.mqtt",
 }
 

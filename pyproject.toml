@@ -17,8 +17,8 @@ dependencies = [
 [project.optional-dependencies]
 # Real playback/capture (the machine wired to the audio interface + mic).
 hw = ["sounddevice>=0.4"]
-# Native desktop app (Studio Web UI via pywebview + legacy Dear ImGui fallback).
-gui = ["pywebview>=5.0", "imgui-bundle>=1.5"]
+# Native desktop app (Studio Web UI via pywebview).
+gui = ["pywebview>=5.0"]
 # Legacy webview GUI + static plot rendering.
 web = ["matplotlib>=3.7", "pywebview>=5.0"]
 # Zwicker loudness (ISO 532-1) and sharpness. Apache-2.0, so compatible with ours -- a

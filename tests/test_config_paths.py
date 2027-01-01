@@ -405,11 +405,10 @@ def test_every_service_module_is_named_in_the_source_scan_list():
     import glob
     import os
 
-    from tests.split_modules import GUI_MODULES, SERVICE_MODULES
+    from tests.split_modules import SERVICE_MODULES
 
     for label, listed, patterns in (
-            ("SERVICE_MODULES", SERVICE_MODULES, ("remote*.py", "service_*.py")),
-            ("GUI_MODULES", GUI_MODULES, ("gui_*.py",))):
+            ("SERVICE_MODULES", SERVICE_MODULES, ("remote*.py", "service_*.py")),):
         on_disk = set()
         for pat in patterns:
             on_disk |= {os.path.basename(p) for p in glob.glob(os.path.join(SRC, pat))}
@@ -439,13 +438,10 @@ def test_no_test_patches_a_name_a_facade_only_re_exports():
     import glob
     import os
 
-    from tests.split_modules import GUI_MODULES, SERVICE_MODULES
+    from tests.split_modules import SERVICE_MODULES
 
-    # Both facades, because both were split and both trap the same way. `gui_imgui` caught one the
-    # day `gui_hardware` came out: a tune test patched `gui_imgui.engine_routing` while
-    # `_lf_source_channels`, newly next door, went on reading its own.
     elsewhere, owned, called_at_home = {}, {}, {}
-    for facade, modules in (("remote", SERVICE_MODULES), ("gui_imgui", GUI_MODULES)):
+    for facade, modules in (("remote", SERVICE_MODULES),):
       for name in modules:
         if name == facade + ".py":
             continue
@@ -469,7 +465,7 @@ def test_no_test_patches_a_name_a_facade_only_re_exports():
         called_at_home[name] = uses & owned.get(name, set())
     elsewhere = {k: v for k, v in elsewhere.items() if k[1] in called_at_home.get(v, ())}
 
-    FACADES = ("remote", "gui_imgui")
+    FACADES = ("remote",)
 
     def patched(call, alias):
         """(facade, attribute) a call rebinds, or None. Covers both idioms used here."""

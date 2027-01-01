@@ -106,110 +106,16 @@ def test_titles_align_with_keys_plus_custom():
     assert layouts.titles()[-1].startswith("custom")
 
 
-def test_apply_layout_makes_the_settings_agree():
-    """The GUI-side application point: count, sub channel and bass default all follow the
-    layout, and custom leaves the count alone."""
-    from corrector import gui_imgui as g
-    g._apply_layout("5.1")
-    assert (g.U.layout, g.U.n_channels, g.U.bass_enabled, g.U.sub_channel) == \
-        ("5.1", 6, True, 3)
-    g._apply_layout("2.0")
-    assert (g.U.n_channels, g.U.bass_enabled) == (2, False)
-    g.U.n_channels = 7
-    g._apply_layout(layouts.CUSTOM)
-    assert g.U.n_channels == 7, "custom must keep the user's channel count"
-    g._apply_layout("2.0")                        # leave shared state tidy
 
 
-def test_group_labels_follow_the_layout():
-    from corrector import gui_imgui as g
-    g._apply_layout("5.1")
-    assert g._group_label([3]) == "LFE"
-    assert g._group_label([0, 1]) == "FL+FR"
-    g._apply_layout("2.0")
-    assert g._group_label([0, 1]) == "FL+FR"
 
 
-def test_layout_is_persisted_and_inferred_on_restore():
-    """The settings writer stores the key; the reader infers one for files that predate it."""
-    from tests.split_modules import gui_source
-
-    # The whole app, not `gui_imgui.py`: `_save_settings` moved to `gui_data` with the split, and a
-    # scan pinned to a filename goes quietly green when its subject moves next door.
-    src = gui_source()
-    assert '"layout": U.layout' in src, "the layout is not saved"
-    assert "layouts.infer(" in src, "old settings files would lose their setup"
 
 
-def test_applying_a_layout_rebuilds_the_configured_instances_routing():
-    """Picking a layout must lay out the strips there and then -- the user expected Routing to
-    change on selection. It rebuilds whichever instance is being configured, local OR remote:
-    the speaker-setup picker lives in Routing precisely so a remote Pi's layout can be set, and
-    the device selection carries across the rebuild rather than being wiped."""
-    from corrector import gui_imgui as g
-    saved = (g.U.hw, g.U.hw_host, g.U.layout)
-    try:
-        g.U.hw_host = ""                          # configuring this computer
-        g.U.hw = layouts.to_hardware("2.0")
-        g._apply_layout("2.1")
-        assert g.U.hw is not None
-        assert g.U.hw.outputs == 3 and g.U.hw.inputs == 2
-        assert any(s.role == "sub" for s in g.U.hw.strips)
-        assert g.U.hw_dirty
-        # A remote instance IS rebuilt now -- and the chosen devices survive the change.
-        g.U.hw_host = "pi.local:8080"
-        g.U.hw.capture_device = "plughw:Loopback,1,0"
-        g.U.hw.playback_device = "hw:Audio"
-        g._apply_layout("5.1")
-        assert g.U.hw.outputs == 6, "applying a layout must rebuild a remote instance too"
-        assert g.U.hw.capture_device == "plughw:Loopback,1,0", "device selection was wiped"
-        assert g.U.hw.playback_device == "hw:Audio"
-    finally:
-        g.U.hw, g.U.hw_host, g.U.layout = saved
 
 
-def test_selected_routing_is_engaged_for_playback():
-    """The user's expectation: the routing you just picked is what plays. Picking a named
-    setup engages the strips path (hw.enabled), so playback goes through the configured
-    routing rather than the legacy stereo-fold recipe -- which silently mishandles a discrete
-    5.1's real LFE. Now that the strips compiler also folds in LF mode-nulling, this holds for
-    EVERY named layout, including stereo with LF mode control on (no measured-path exception).
-    """
-    from corrector import gui_imgui as g
-    saved = (g.U.hw, g.U.hw_host, g.U.layout, g.U.lfmode_enabled)
-    try:
-        g.U.hw_host = ""
-        for lfm in (False, True):
-            g.U.lfmode_enabled = lfm
-            for key in ("5.1", "7.1", "2.1", "2.0"):
-                g._apply_layout(key)
-                assert g.U.hw.enabled, (
-                    f"{key} (lfmode={lfm}): selected routing was not engaged for playback")
-    finally:
-        g.U.hw, g.U.hw_host, g.U.layout, g.U.lfmode_enabled = saved
 
 
-def test_frequency_response_channels_get_distinct_colours():
-    """The regression: colours were keyed on the label strings "L"/"R", which the named
-    layouts changed to "FL"/"FR", so every channel fell through to one accent colour and the
-    Measure plot went all-blue. Colour is by POSITION now."""
-    from corrector import gui_imgui as g
-    from corrector.gui_imgui import PAL
-    # A 5.1 set of labels: five mains plus the LFE, all distinct, plus the summed pair green.
-    labels = ["FL", "FR", "C", "LFE", "RL", "RR"]
-    cols = [g._chan_color(i, lab) for i, lab in enumerate(labels)]
-    assert len(set(cols)) >= 5, f"channels collapsed to too few colours: {cols}"
-    assert all(c in PAL for c in cols), f"a channel colour is not in the palette: {cols}"
-    assert g._chan_color(9, "FL+FR") == "LR", "a summed group should read as the mix (green)"
-    # Every colour in the cycle must be a real palette entry.
-    assert all(c in PAL for c in g._CHAN_COLS)
-    # The label-keyed map that caused the bug must be gone.
-    from tests.split_modules import gui_source
-
-    # The whole app, not `gui_imgui.py`: `_save_settings` moved to `gui_data` with the split, and a
-    # scan pinned to a filename goes quietly green when its subject moves next door.
-    src = gui_source()
-    assert 'cmap = {"L": "L"' not in src, "the label-keyed colour map is back"
 
 
 def test_layouts_module_is_not_fingerprinted():

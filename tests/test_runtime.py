@@ -577,40 +577,8 @@ def test_telemetry_is_advertised():
     assert _remote().hello().has("telemetry")
 
 
-def test_tap_and_transport_use_the_same_runtime():
-    """The meters must read the engine that is making the sound.
-
-    Both now go through RT(), so a Pi's panels show the Pi's audio. Before transport moved,
-    this asserted the opposite -- the tap had to be pinned local, because reading RT() then
-    would have metered the Pi while the laptop played. The invariant was always "same
-    runtime for both"; only the answer changed.
-    """
-    import ast
-    from _gui_ast import find_fn          # _camilla_worker moved to gui_workers
-    fn = find_fn("_camilla_worker")
-    attrs = [n.func.attr for n in ast.walk(fn) if isinstance(n, ast.Call)
-             and isinstance(n.func, ast.Attribute)]
-    assert attrs.count("spectrum") == 1, f"{attrs.count('spectrum')} taps in the worker"
-    assert attrs.count("start") >= 1, "playback must go through the runtime"
-    for name in ("spectrum", "start"):
-        call = next(n for n in ast.walk(fn) if isinstance(n, ast.Call)
-                    and isinstance(n.func, ast.Attribute) and n.func.attr == name)
-        holder = call.func.value
-        assert isinstance(holder, ast.Call) and getattr(holder.func, "id", "") == "RT", (
-            f"{name}() is not called on RT(): {ast.dump(holder)}")
 
 
-def test_playback_no_longer_reaches_past_the_runtime():
-    """The engine is the runtime's business now. The only direct CAM uses left must be the
-    ones that are local BY DEFINITION -- reaping this process's own orphans, and the atexit
-    stop, which must never silence a Pi just because a laptop closed its window."""
-    src = open(os.path.join(ROOT, "src", "corrector", "gui_imgui.py"), encoding="utf-8").read()
-    code = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
-    import re
-    uses = sorted(set(re.findall(r"CAM\.[a-z_]+", code)))
-    assert uses == ["CAM._reap_others", "CAM.stop"], uses
-    assert "atexit.register(CAM.stop)" in code, (
-        "quitting must still stop OUR engine -- and only ours")
 
 
 def test_playback_bundle_survives_the_wire():
@@ -825,59 +793,8 @@ def test_a_sweep_pauses_and_resumes_the_appliance():
         "resume must be in a finally, or a failed sweep leaves the appliance silent")
 
 
-def test_the_gui_lets_the_user_say_which_machine_does_what():
-    """Two roles, exposed. The app assumed the machine that plays also records, so a Pi wired
-    to the speakers meant carrying the calibration mic to the Pi."""
-    import ast
-    import glob
-    src = open(os.path.join(ROOT, "src", "corrector", "gui_imgui.py"),
-               encoding="utf-8").read()
-    core = open(os.path.join(ROOT, "src", "corrector", "gui_core.py"), encoding="utf-8").read()
-    # These roles/labels are now spread across gui_imgui, gui_core and the feature modules; the
-    # text checks span the whole gui package. `src`/`core` stay for the ASTs (_do_measure /
-    # refresh, which live in gui_imgui / gui_core respectively).
-    pkg = "\n".join(open(f, encoding="utf-8").read() for f in
-                    sorted(glob.glob(os.path.join(ROOT, "src", "corrector", "gui*.py"))))
-    code = "\n".join(l for l in pkg.splitlines() if not l.strip().startswith("#"))
-    assert "mic_on_player" in code, "no way to say where the microphone is"
-    assert "def REC(" in code, "there is no recorder-side runtime accessor"
-    assert "_split_measurement()" in code
-    # The roles are named in the Remote tab, which is the one place they are decided.
-    assert "AUDIO ENGINE" in code and "MICROPHONE" in code, (
-        "the two roles must be named in the UI, not implied")
-    assert "def _tab_remote(" in code and "def _mic_host(" in code
-    # The choice must be persisted, or it resets every launch.
-    assert '"mic_on_player": U.mic_on_player' in code
-
-    from _gui_ast import find_fn          # _do_measure moved to gui_workers
-    fn = find_fn("_do_measure")
-    body = ast.unparse(fn)
-    assert "measure_split" in body and "run_measurement" in body, (
-        "the measure path must dispatch on whether the two machines differ")
-
-    # Input devices must come from the RECORDER: listing the player's inputs would offer
-    # devices the recording will never open. UI.refresh lives in gui_core now.
-    ref = next(n for n in ast.walk(ast.parse(core))
-               if isinstance(n, ast.FunctionDef) and n.name == "refresh")
-    assert "REC()" in ast.unparse(ref), "the input list does not follow the microphone"
 
 
-def test_rec_falls_back_to_the_player_when_there_is_no_remote():
-    """With no host configured both roles are this computer, and the question must not arise."""
-    from corrector import gui_imgui as g
-    old_host, old_mic = g.U.remote_host, g.U.mic_on_player
-    try:
-        g.U.remote_host, g.U.mic_on_player = "", False
-        g._RT_CACHE.clear()
-        assert g._split_measurement() is False
-        g.U.remote_host, g.U.mic_on_player = "1.2.3.4:8080", False
-        g._RT_CACHE.clear()
-        assert g._split_measurement() is True
-        g.U.mic_on_player = True
-        assert g._split_measurement() is False, "mic on the player is the single-machine path"
-    finally:
-        g.U.remote_host, g.U.mic_on_player = old_host, old_mic
-        g._RT_CACHE.clear()
 
 
 # ---- transfer and library comparison ----------------------------------------
@@ -937,44 +854,5 @@ def test_compare_libraries_classifies_every_profile():
         f"identical profiles reported as differing: {cmp}")
 
 
-def test_gui_goes_through_the_runtime():
-    """The forks are gone. If one comes back, remote gains a bug local does not have."""
-    from tests.split_modules import gui_source
-
-    # The WHOLE GUI package. This named two files -- gui_imgui and gui_core -- and had already been
-    # widened once when `RT` moved; `_set_engine_host` then moved to `gui_workers` and it went red
-    # again. Naming files is the losing move: name the package and let the list live in one place.
-    src = gui_source()
-    code = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
-    for gone in ("agent_devices", "agent_measure", "agent_test"):
-        assert gone not in code, f"gui still calls {gone} directly instead of the runtime"
-    assert "def RT(" in code, "the GUI needs one place that resolves the runtime"
-    assert "LocalRuntime(cam=CAM)" in code, (
-        "the local runtime must wrap the GUI's existing engine, not build a second one")
-    # Switching hosts must invalidate the cache or the GUI talks to the previous machine.
-    # Cache invalidation is centralised in _set_engine_host now (the Remote tab is the one
-    # place the host changes), so counting call sites is the wrong assertion -- assert the
-    # single owner instead.
-    assert "def _set_engine_host(" in code
-    import ast as _ast
-    _fn = next(n for n in _ast.walk(_ast.parse(src))
-               if isinstance(n, _ast.FunctionDef) and n.name == "_set_engine_host")
-    assert "_RT_CACHE.clear()" in _ast.unparse(_fn), (
-        "changing the engine host must invalidate the runtime cache")
 
 
-def test_gui_measures_with_one_ir_length():
-    """ir_seconds was 1.0 locally and 0.5 remotely, so the same room measured through a Pi
-    captured less decay and produced a different correction from identical inputs.
-
-    Checked over the AST, not the text: the function's own docstring names `ir_seconds` while
-    explaining this, and a substring count would have been fooled by the prose describing the
-    very bug it is guarding.
-    """
-    import ast
-    from _gui_ast import find_fn          # _do_measure moved to gui_workers
-    fn = find_fn("_do_measure")
-    vals = [kw.value for call in ast.walk(fn) if isinstance(call, ast.Call)
-            for kw in call.keywords if kw.arg == "ir_seconds"]
-    assert len(vals) == 1, f"{len(vals)} IR lengths in the measure path, expected one"
-    assert isinstance(vals[0], ast.Constant) and vals[0].value == 1.0, ast.dump(vals[0])

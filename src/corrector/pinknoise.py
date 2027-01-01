@@ -303,3 +303,13 @@ def verify_level_match(state: dict, channels, play, record, roles=None,
                         if not np.isfinite(after.get(c, float("-inf"))))
     return {**state, "after_db": after, "gaps": gaps, "verified": not gaps,
             "unverified": unverified}
+
+
+SWEEP_OVER_PROBE_DB = 12.0
+SWEEP_CEIL_DBFS = -9.0
+SWEEP_FLOOR_DBFS = -45.0
+
+
+def sweep_level_dbfs(probe_dbfs: float) -> float:
+    """The sweep's RMS level, dBFS, given the level the pink-noise stage settled on."""
+    return max(SWEEP_FLOOR_DBFS, min(SWEEP_CEIL_DBFS, probe_dbfs + SWEEP_OVER_PROBE_DB))

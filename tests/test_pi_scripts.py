@@ -325,20 +325,6 @@ def test_airplay_setup_encodes_the_verified_recipe():
     assert r.returncode == 0, r.stderr
 
 
-def test_the_live_spectrum_is_not_interactive():
-    """A zoomable live meter is a footgun -- the user zoomed it 'to hell' by accident. Every
-    live panel must be no_inputs; the Live Spectrum was the one that was not."""
-    import glob
-    # The Live Spectrum plot lives in the Playback feature module now; find it across the gui
-    # package rather than assuming gui_imgui.
-    src = next(t for t in (open(f, encoding="utf-8").read()
-                           for f in glob.glob(os.path.join(ROOT, "src", "corrector", "gui*.py")))
-               if '"##live"' in t)
-    i = src.index('"##live"')
-    # A window past the identifier covers the whole multi-line call without trying to balance
-    # parens (an inner tuple(...) tripped the naive "first )" slice).
-    call = src[i:i + 220]
-    assert "no_inputs=True" in call, "the Live Spectrum plot is still pan/zoomable"
 
 
 def test_engine_pin_is_reachable_from_setup():

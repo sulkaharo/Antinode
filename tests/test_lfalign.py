@@ -8,7 +8,7 @@ optional package that is absent unless someone installs it.
 
 import numpy as np
 
-from corrector import algorithms, plugins
+from corrector import algorithms
 from corrector.lfalign import align_crossover, group_delay_ms
 from tests.test_design import make_room
 
@@ -75,20 +75,3 @@ def test_shipped_package_has_no_seat_fitting_stage():
     assert "ls-seats" not in ids, (
         "ls-seats is registered in the shipped package; it belongs in the optional "
         "research plugin")
-    # and the shipped default must be one of the stages we actually ship
-    from corrector.gui_imgui import U
-    assert U.lf_algo in ids or U.lf_algo == "mode-null"
-
-
-def test_plugin_loader_survives_a_missing_or_broken_plugin():
-    """A plugin the user asked for but does not have must not break startup — it is
-    reported instead."""
-    import os
-    before_failed = len(plugins.FAILED)
-    os.environ["ANTINODE_PLUGINS"] = "definitely_not_installed_xyz"
-    try:
-        plugins.load_plugins()
-    finally:
-        os.environ.pop("ANTINODE_PLUGINS", None)
-    assert len(plugins.FAILED) > before_failed
-    assert "definitely_not_installed_xyz" in plugins.status()

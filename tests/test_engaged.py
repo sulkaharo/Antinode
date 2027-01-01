@@ -94,16 +94,3 @@ def test_the_live_spectrum_is_readable():
     assert "'20k'" in page and "'1k'" in page
 
 
-def test_verify_shows_level_beside_decay():
-    """Decay alone is not a verdict.
-
-    A mode can be stopped from ringing by removing it, and below ~50 Hz in a small room the
-    modes largely ARE the bass. The mode-null stage scored well on decay (-15% median) while
-    taking 11 dB of level off 36 Hz, and nothing in the app computed the second number -- the
-    detector was Sulka comparing against Dirac by ear: "substantially more bass on the very
-    low frequencies".
-    """
-    page_src = __import__("inspect").getsource(
-        __import__("corrector.gui_feat_correct", fromlist=["x"]))
-    assert "level" in page_src and "Modal decay at the seat" in page_src
-    assert "lvl < -3.0" in page_src, "a real level loss must be called out, not just shown"

@@ -197,10 +197,6 @@ def _cmd_export(args) -> None:
 
 
 def _cmd_gui(args) -> None:
-    if args.imgui:
-        from .gui_imgui import run as run_imgui
-        run_imgui()
-        return
     from . import web_app
     web_app.run(port=args.port, open_window=not args.web)
 
@@ -240,10 +236,38 @@ def _cmd_push(args) -> None:
 
 def _cmd_play(args) -> None:
     """Headless boot-to-playback (Raspberry Pi appliance mode)."""
+    import signal
     import sys
-    from .gui_imgui import play_headless
-    sys.exit(play_headless(mode=args.mode, profile=args.profile,
-                           capture=args.capture, playback=args.playback))
+    import time
+    from . import store
+    from .runtime import LocalRuntime
+
+    rt = LocalRuntime()
+    mode = args.mode or "corrected"
+    if mode == "passthrough":
+        tp = rt.passthrough(output=args.playback or "")
+    else:
+        prof = args.profile or (store.list_profiles()[0] if store.list_profiles() else "")
+        if not prof:
+            print("no profile to play", file=sys.stderr)
+            sys.exit(1)
+        tp = rt.play(prof, output=args.playback or "")
+    if tp.error:
+        print(f"playback failed: {tp.error}", file=sys.stderr)
+        sys.exit(1)
+    stop = False
+
+    def _sig(*_):
+        nonlocal stop
+        stop = True
+
+    signal.signal(signal.SIGINT, _sig)
+    signal.signal(signal.SIGTERM, _sig)
+    try:
+        while not stop:
+            time.sleep(0.5)
+    finally:
+        rt.stop()
 
 
 from . import loudness as _loud  # noqa: E402

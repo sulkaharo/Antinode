@@ -583,18 +583,6 @@ def test_disabled_routing_leaves_the_legacy_path_alone():
     assert build_config(**kw, strips=None) == build_config(**kw)
 
 
-def test_the_gui_can_start_without_a_correction_when_routing_is_on():
-    """The no-microphone case must be reachable. The playback worker refuses to start
-    'corrected' with no filters, which is right in general and would make the entire manual
-    path unreachable if it had no exception."""
-    import ast
-    from _gui_ast import find_fn          # _camilla_worker lives in gui_workers now
-    fn = find_fn("_camilla_worker")
-    body = ast.dump(fn)
-    assert "corrected_outputs" in body, (
-        "nothing checks whether any output actually follows the correction")
-    code = ast.unparse(fn)
-    assert "hw" in code and "enabled" in code
 
 
 def test_routing_applies_in_passthrough_too():

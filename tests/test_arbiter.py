@@ -229,18 +229,6 @@ def test_a_quiet_passage_does_not_drop_a_playing_stream(monkeypatch):
     assert not any(s.active for s in srcs if s.is_stream), "past it, the stream has stopped"
 
 
-def test_slow_state_is_polled_off_the_transport_thread():
-    """The transport poller feeds the VU meters and decides whether the transport buttons read as
-    playing -- it is the UI's heartbeat. `bluetooth()` shells out to `bluetoothctl` several times
-    with multi-second timeouts, and putting it on that thread froze the meters and left
-    Stop/Corrected looking dead. Anything that can block belongs on its own thread."""
-    import inspect
-    from corrector import gui_core
-    src = inspect.getsource(gui_core._start_transport_poller)
-    body = src[src.index("def loop("):src.index("def slow_loop(")]
-    for slow in ("bluetooth()", "sources()", "_adopt_engine_layout"):
-        assert slow not in body, f"{slow} must not run on the transport poller"
-    assert 'name="sources-poll"' in src, "slow state needs its own thread"
 
 
 def test_the_level_probe_is_not_fooled_by_silence_dressed_as_audio(monkeypatch):

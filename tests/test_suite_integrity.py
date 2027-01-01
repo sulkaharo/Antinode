@@ -164,26 +164,3 @@ def test_ci_syncs_an_environment_that_can_actually_run_the_suite():
         "the dev extra no longer carries pytest, so --extra dev buys CI nothing"
 
 
-def test_the_render_tests_isolation_helper_actually_isolates():
-    """`_isolated_home()` must really redirect CORRECTOR_HOME, not merely promise to.
-
-    It promised to for weeks and did not: the body made a `TemporaryDirectory` and never set the
-    variable, so ~40 render tests read the developer's own ~/.corrector and `store._dir()` could
-    create directories inside it. Two harms. Those tests were machine-dependent -- they exercised
-    whichever profiles happened to be on one laptop, so a green run said nothing about any other
-    machine. And a helper written to protect the real config could write to it.
-
-    Guarded here rather than in the render file because it is a property of the SUITE, like the
-    rest of this module: nothing inside a render test can notice that its isolation is fake.
-    """
-    from corrector import store
-    from tests.test_routing_view import _isolated_home
-
-    ambient = store.home()
-    with _isolated_home(["Seeded"]) as tmp:
-        assert store.home() == tmp, "CORRECTOR_HOME was not redirected"
-        assert store.home() != ambient, "the helper handed back the developer's real home"
-        assert store.list_profiles() == ["Seeded"], \
-            "seeding is part of the contract: several render paths gate whole blocks on the " \
-            "profile list, and an empty home makes them draw nothing and pass for the wrong reason"
-    assert store.home() == ambient, "the helper did not put CORRECTOR_HOME back"

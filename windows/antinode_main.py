@@ -63,19 +63,13 @@ def selftest() -> int:
         if not ok:
             bad.append(what)
 
-    def _imgui():
-        from imgui_bundle import hello_imgui, imgui, implot
-        return bool(imgui and implot and hello_imgui), "imgui_bundle imports"
-
-    def _gui_module():
-        # Imported by string dispatch in cli.py, so PyInstaller cannot see it. This is the
-        # single most likely thing to be missing from the bundle.
-        from corrector import gui_imgui
-        return hasattr(gui_imgui, "gui"), "corrector.gui_imgui imports"
+    def _web_app():
+        from corrector import web_app
+        return hasattr(web_app, "AppBridge"), "corrector.web_app imports"
 
     def _assets():
-        from corrector import gui_imgui
-        d = os.path.join(os.path.dirname(os.path.abspath(gui_imgui.__file__)), "assets")
+        from corrector import web_app
+        d = os.path.join(os.path.dirname(os.path.abspath(web_app.__file__)), "assets")
         return os.path.isdir(d), d
 
     def _drivers():
@@ -113,8 +107,7 @@ def selftest() -> int:
         n = len(np.asarray(c.fir).ravel())
         return n > 0, f"designed a {n}-tap filter"
 
-    check("imgui_bundle", _imgui)
-    check("gui module", _gui_module)
+    check("web_app module", _web_app)
     check("assets", _assets)
     check("driver database", _drivers)
     check("design fingerprint", _fingerprint)
@@ -133,7 +126,7 @@ def main() -> None:
     if "--selftest" in sys.argv:
         raise SystemExit(selftest())
     if len(sys.argv) == 1:
-        sys.argv += ["gui", "--imgui"]
+        sys.argv += ["gui"]
     try:
         from corrector.cli import main as cli_main
         cli_main()

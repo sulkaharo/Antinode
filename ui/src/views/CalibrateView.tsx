@@ -40,6 +40,9 @@ export function CalibrateView({ state, onRefresh }: Props) {
   const [strength, setStrength] = useState(100)
   const [maxBoost, setMaxBoost] = useState(6.0)
   const [usage, setUsage] = useState<'movies_music' | 'music'>('movies_music')
+  const [lfModeControl, setLfModeControl] = useState(false)
+  const [lfXoHz, setLfXoHz] = useState(120)
+  const [lfNote, setLfNote] = useState('')
   const [profileName, setProfileName] = useState(
     state.measurements[0] ? `${state.measurements[0]} (Vocal clarity)` : ''
   )
@@ -276,6 +279,8 @@ export function CalibrateView({ state, onRefresh }: Props) {
         max_boost: maxBoost,
         usage,
         realization: usage === 'music' ? 'fir' : 'parallel',
+        lf_mode_control: lfModeControl,
+        lf_xo_hz: lfXoHz,
         save_name: profileName.trim(),
         push: pushOnSave && Boolean(profileName.trim()),
       })
@@ -289,6 +294,19 @@ export function CalibrateView({ state, onRefresh }: Props) {
             window.clearInterval(poll)
             setJobPct(null)
             if (j.result?.before_after) setDesignBA(j.result.before_after)
+            if (j.result?.lf_report) {
+              const r = j.result.lf_report
+              if (r.n_nullable > 0) {
+                const adm = Array.isArray(r.admitted_hz) && r.admitted_hz.length
+                  ? ` (${r.admitted_hz.map((f: number) => `${f} Hz`).join(', ')})`
+                  : ''
+                setLfNote(`Spatial LF: nulled ${r.n_nullable} of ${r.n_total} modes${adm}, effort +${r.effort_db ?? 0} dB`)
+              } else {
+                setLfNote(r.note || 'Spatial LF: no modes confidently nullable from these sources.')
+              }
+            } else {
+              setLfNote('')
+            }
             if (j.status === 'done' && profileName.trim()) {
               await onRefresh(true)
             }
@@ -595,6 +613,45 @@ export function CalibrateView({ state, onRefresh }: Props) {
               </div>
             </div>
 
+            <div className="rounded-md border border-[#24272D] bg-[#090A0C] p-3 space-y-2">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={lfModeControl}
+                  onChange={(e) => setLfModeControl(e.target.checked)}
+                  className="mt-0.5 accent-[#D4A359]"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#ECEAE4]">
+                    Spatial LF Mode Control{' '}
+                    <span className="font-mono-tech text-[9px] text-[#7C8089] font-normal ml-1">
+                      OPTIONAL · MULTI-SOURCE BASS
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#8C8F96] mt-0.5 leading-snug">
+                    Drives 2+ bass sources orthogonally to avoid exciting room modes. Useful with multiple subwoofers or full-range mains + sub; off by default for single-sub crossover setups.
+                  </p>
+                </div>
+              </label>
+              {lfModeControl && (
+                <div className="pl-6 pt-1 flex items-center gap-3">
+                  <span className="text-[11px] text-[#8C8F96]">LF upper bound</span>
+                  <input
+                    type="range"
+                    min={80}
+                    max={200}
+                    step={5}
+                    value={lfXoHz}
+                    onChange={(e) => setLfXoHz(parseInt(e.target.value, 10))}
+                    className="flex-1 studio-slider"
+                  />
+                  <span className="font-mono-tech text-[11px] text-[#E6BC78] w-14 text-right">
+                    {lfXoHz} Hz
+                  </span>
+                </div>
+              )}
+            </div>
+
             <div>
               <label className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7C8089] mb-1.5">
                 04 · Profile Name (optional)
@@ -650,6 +707,9 @@ export function CalibrateView({ state, onRefresh }: Props) {
             )}
             {jobMsg && jobPct === null && (
               <div className="font-mono-tech text-[11px] text-[#E6BC78]">{jobMsg}</div>
+            )}
+            {lfNote && jobPct === null && (
+              <div className="font-mono-tech text-[10px] text-[#8ECAE6]">{lfNote}</div>
             )}
           </div>
 
@@ -1365,6 +1425,11 @@ export function CalibrateView({ state, onRefresh }: Props) {
                       >
                         {p.usage_label || (p.usage === 'music' ? 'Music' : 'Movies & Music')}
                       </span>
+                      {p.lf_modes && (
+                        <span className="font-mono-tech text-[9px] px-1.5 py-0.5 rounded border text-[#4ADE80] bg-[#4ADE80]/10 border-[#4ADE80]/30">
+                          LF NULL
+                        </span>
+                      )}
                       {p.name === state.transport.profile && (
                         <span className="w-2 h-2 rounded-full bg-[#4ADE80] shadow-[0_0_6px_#4ADE80]" />
                       )}

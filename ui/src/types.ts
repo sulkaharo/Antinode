@@ -62,6 +62,7 @@ export interface ProfileSummary {
   realization: string
   usage?: 'movies_music' | 'music'
   usage_label?: string
+  lf_modes?: boolean
   latency: string
   fs: number
   channels: number

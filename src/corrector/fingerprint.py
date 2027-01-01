@@ -127,3 +127,8 @@ def changed_since(stored: dict | None) -> list[str]:
         return []
     now = per_module()
     return sorted(n for n in DESIGN_MODULES if stored.get(n) != now.get(n))
+
+
+def code_stamp() -> dict:
+    """Fingerprint of the design code, stored with a profile."""
+    return {"fingerprint": design_fingerprint(), "modules": per_module()}

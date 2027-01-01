@@ -332,36 +332,10 @@ def test_stop_on_nothing_reports_rather_than_raises():
 # ---- the UI's use of it -----------------------------------------------------
 
 
-def test_gui_prefers_the_service_and_falls_back():
-    """Playing music matters more than architectural consistency: if the service will not
-    start, the UI drives the engine in-process and says why."""
-    # The service/runtime plumbing moved to gui_core; span both files (it is still "the GUI").
-    src = open(os.path.join(ROOT, "src", "corrector", "gui_imgui.py"), encoding="utf-8").read()
-    src += open(os.path.join(ROOT, "src", "corrector", "gui_core.py"), encoding="utf-8").read()
-    code = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
-    assert "_local_service()" in code
-    assert "LocalRuntime(cam=CAM)" in code, "the in-process fallback must remain"
-    assert "ANTINODE_NO_SERVICE" in code, "there must be an escape hatch"
-    assert "service_note" in code, "a fallback must be visible, not silent"
 
 
-def test_service_start_is_tried_once_per_session():
-    """A failed spawn takes seconds. Retrying it on every RT() would turn a broken service
-    into a frozen interface."""
-    import ast
-    src = open(os.path.join(ROOT, "src", "corrector", "gui_core.py"), encoding="utf-8").read()
-    fn = next(n for n in ast.walk(ast.parse(src))
-              if isinstance(n, ast.FunctionDef) and n.name == "_local_service")
-    body = ast.dump(fn)
-    assert "tried" in body, "_local_service must remember that it already ran"
 
 
-def test_the_ui_does_not_stop_the_service_at_exit():
-    """The engine outliving the window is the feature. Stopping the service must be
-    something the user asks for, never a side effect of closing a window."""
-    src = open(os.path.join(ROOT, "src", "corrector", "gui_imgui.py"), encoding="utf-8").read()
-    assert "service.stop" not in src, "the GUI must not shut the audio service down"
-    assert "atexit.register(CAM.stop)" in src, "but it must still clean up ITS OWN engine"
 
 
 def test_a_secondary_engine_takes_the_buss_parameters_from_the_tee_not_from_its_fanout():

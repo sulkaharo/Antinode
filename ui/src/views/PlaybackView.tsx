@@ -513,6 +513,11 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
                       >
                         {p.usage_label || (p.usage === 'music' ? 'Music' : 'Movies & Music')}
                       </span>
+                      {p.lf_modes && (
+                        <span className="font-mono-tech px-1.5 py-0.5 rounded border text-[#4ADE80] bg-[#4ADE80]/10 border-[#4ADE80]/30">
+                          LF NULL
+                        </span>
+                      )}
                       {p.stale && (
                         <span className="font-mono-tech text-[#E5A93C] bg-[#E5A93C]/10 border border-[#E5A93C]/30 px-1.5 py-0.5 rounded">
                           OLDER ALGO

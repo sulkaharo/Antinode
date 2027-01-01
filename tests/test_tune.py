@@ -303,24 +303,6 @@ def test_three_sources_null_modes_that_two_cannot_touch():
     assert three.report["n_nullable"] >= 1, three.report
 
 
-def test_a_high_passed_satellite_is_not_a_low_frequency_source():
-    """Counting sources by how many speakers there are would hand the stage a channel with nothing
-    to contribute below the crossover, and the arithmetic would quietly rely on it."""
-    from corrector import gui_imgui as G
-    from corrector.hardware import Crossover, HardwareConfig, Send, Strip
-    saved_hw, saved_xo, saved_fs = G.U.hw, G.U.lfmode_xo, G.U.fs
-    try:
-        G.U.lfmode_xo, G.U.fs = 80.0, 48000
-        G.U.hw = HardwareConfig(
-            inputs=2, outputs=3, enabled=True,
-            strips=[Strip(out=0, name="FL", sends=[Send(input=0)], device="hw:A"),
-                    Strip(out=1, name="FR", sends=[Send(input=1)], device="hw:A",
-                          highpass=Crossover(freq=120.0)),
-                    Strip(out=2, name="Sub", sends=[Send(input=0)], device="hw:B")])
-        got = G._lf_source_channels([0, 1, 2])
-        assert got == (0, 2), f"the 120 Hz-high-passed satellite has no bass to offer; got {got}"
-    finally:
-        G.U.hw, G.U.lfmode_xo, G.U.fs = saved_hw, saved_xo, saved_fs
 
 
 def test_the_subs_own_card_gets_the_third_sources_drive_filter(tmp_path):
@@ -365,22 +347,6 @@ def test_the_subs_own_card_gets_the_third_sources_drive_filter(tmp_path):
         "the front pair still needs the split topology: high-passed mains plus a mono LF branch")
 
 
-def test_the_mode_null_crossover_is_the_users_choice_and_not_overridden():
-    """It was forced to equal the bass-management crossover, so a picker set to 100 Hz produced a
-    design at 80 -- reported as "I had the UI set to 100 Hz, is that not plugged in?".
-
-    The justification was wrong as well as silent: `_emit_lf_mode` high-passes the mains at the
-    mode-null crossover AND gives them an LF branch low-passed at the same frequency, so the mains
-    reproduce everything below it whatever the subwoofer is doing. There is no hole to prevent.
-
-    What IS true is worth saying rather than acting on: above the sub's low-pass the sub stops
-    contributing, so that band has two sources rather than three.
-    """
-    from corrector.gui_imgui import lf_source_ceiling
-    assert lf_source_ceiling(100.0, True, 80.0), "asking above the sub's reach deserves a note"
-    assert "80" in lf_source_ceiling(100.0, True, 80.0)
-    assert lf_source_ceiling(80.0, True, 80.0) == "", "at or below it there is nothing to say"
-    assert lf_source_ceiling(120.0, False, 80.0) == "", "no bass management, no ceiling"
 
 
 # ---- what stopped mode-nulling from ever firing ------------------------------------------
@@ -484,24 +450,6 @@ def test_a_mode_that_cannot_afford_its_full_attenuation_gets_what_it_can_afford(
         modenull.solve_drive = real
 
 
-def test_a_successful_mode_null_design_does_not_crash_the_whole_design():
-    """The failure path was the only one that worked.
-
-    After the LF stage, one line summarised it as a seat-variance change -- a figure only the
-    seat-fitting algorithm produces. A mode-null design has no `seat_std_before_db`, so the moment
-    the stage actually SUCCEEDED the f-string raised AttributeError, the design aborted before it
-    had corrected a single channel, and the user saw "design error". Every run that got as far as
-    saving a profile was therefore a run where mode-nulling had declined.
-    """
-    from corrector.modenull import LFNullDesign
-    d = LFNullDesign(firs={0: None}, fs=48000, f_xo=80.0, latency_samples=0, couplings=[],
-                     report={"n_nullable": 1, "n_total": 1}, effort_db=3.0)
-    assert not hasattr(d, "seat_std_before_db"), "the premise: it never had these fields"
-    import inspect
-    from corrector import gui_imgui
-    src = inspect.getsource(gui_imgui._design_worker)
-    assert 'hasattr(lf, "seat_std_before_db")' in src, (
-        "the summary must be guarded by the fields it reads, not by whether lf is truthy")
 
 
 def test_a_filters_own_group_delay_is_compensated_in_full_not_clipped():
@@ -533,74 +481,9 @@ def test_a_filters_own_group_delay_is_compensated_in_full_not_clipped():
     assert FILTER_DELAY_CEILING_MS > 100.0, "the ceiling catches a broken filter, not a long one"
 
 
-def test_the_identical_correction_warning_counts_the_LF_drives_too():
-    """Reported as "antinode warns the new correction is byte identical to previous" on a design
-    that had just gained mode-nulling -- several new filters, the mains newly high-passed, a
-    different sound in the bass. The signature hashed only the per-channel FIRs, and the LF drives
-    are separate files, so everything the new stage produced was invisible to it. A check that
-    argues against work that was done is worse than no check."""
-    from corrector.gui_imgui import _filter_signature
-    from corrector.design import Correction
-    fir = np.zeros(64); fir[0] = 1.0
-    corrs = {0: Correction(fir=fir, fs=48000, taps=64, latency_samples=0)}
-    a = _filter_signature(corrs)
-    drive = np.zeros(128); drive[0] = 0.9
-    b = _filter_signature(corrs, {"crossover_hz": 80.0, "delay_ms": 0.0, "invert": False,
-                                  "firs": {0: drive}})
-    assert a != b, "gaining a mode-null drive must change the signature"
-    other = np.zeros(128); other[0] = 0.5
-    c = _filter_signature(corrs, {"crossover_hz": 80.0, "delay_ms": 0.0, "invert": False,
-                                  "firs": {0: other}})
-    assert b != c, "and a DIFFERENT drive must too"
 
 
-def test_selecting_the_registered_LF_variant_does_not_die_on_its_arguments():
-    """`mode-null-lf` was called as (pos_irs, fs) against a signature of
-    (position_irs, modes, fs) -- so fs landed in the modes slot, fs itself was missing, and
-    choosing it raised TypeError and killed the design. It was also never passed `sources`, so
-    even had it run it would have defaulted to the front pair: the two-source case that nulls
-    nothing."""
-    import inspect
-    from corrector import gui_imgui
-    src = inspect.getsource(gui_imgui._design_worker)
-    assert "pos_irs, modes_for_null, U.fs, sources=lf_srcs" in src, (
-        "the registered variant must be called with modes, fs and the source list")
 
 
-def test_the_LF_sources_come_from_the_machine_that_drives_the_speakers():
-    """The reason three separate "restart and re-design" rounds still produced no mode-nulling,
-    with the app demonstrably running the fixed code -- its `code` stamp matched the tree exactly.
-
-    `_lf_source_channels` read `U.hw`, which is the routing the Routing TAB is showing. With this
-    Mac's stereo routing on screen it answered (0, 1) for a 2.1 appliance: two sources, the case
-    that nulls nothing. So the stage returned None and the profile saved without lf_modes, for
-    reasons that had nothing to do with the room. Same defect as the measurement being sized from
-    the open tab, and the meters showing the engine's levels against the other machine's strips.
-    """
-    from corrector import gui_core, gui_hardware, gui_imgui
-    from corrector.gui_core import U
-    from corrector.hardware import HardwareConfig, Send, Strip
-    mac = HardwareConfig(inputs=2, outputs=2, enabled=True, strips=[
-        Strip(out=0, name="Left", sends=[Send(input=0)], device="hw:Mac"),
-        Strip(out=1, name="Right", sends=[Send(input=1)], device="hw:Mac")])
-    pi = HardwareConfig(inputs=2, outputs=3, enabled=True, strips=[
-        Strip(out=0, name="FL", role="main", sends=[Send(input=0)], device="hw:Audio"),
-        Strip(out=1, name="FR", role="main", sends=[Send(input=1)], device="hw:Audio"),
-        Strip(out=2, name="Sub", role="sub", sends=[Send(input=0)], device="hw:Audio_1")])
-    saved = U.hw, U.fs, U.lfmode_xo, gui_hardware.engine_routing
-    try:
-        U.hw, U.fs, U.lfmode_xo = mac, 48000, 120.0     # the tab shows the Mac...
-        gui_hardware.engine_routing = lambda cached_ok=False: pi   # ...the Pi plays
-        assert gui_hardware._lf_source_channels([0, 1, 2]) == (0, 1, 2), (
-            "the sub is a source because the ENGINE has one, whatever the tab is showing")
-    finally:
-        U.hw, U.fs, U.lfmode_xo, gui_hardware.engine_routing = saved
 
 
-def test_a_profile_records_why_the_LF_stage_did_or_did_not_act():
-    """Three rounds of "restart and try again" went by with the answer sitting in a variable
-    nobody wrote down. A profile that silently lacks mode-nulling has to be able to say why."""
-    import inspect
-    from corrector import gui_imgui
-    src = inspect.getsource(gui_imgui._save_profile_worker)
-    assert '"lfmode_note"' in src, "the LF stage's own verdict belongs in the saved profile"

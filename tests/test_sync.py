@@ -80,25 +80,6 @@ def test_drift_note_warns_about_independent_clocks():
     assert "1.5" in note and "drift" in note.lower()
 
 
-def test_wizard_is_wired_into_the_remote_tab():
-    """The flow the user asked for, present and using the acoustic split path -- not patch
-    cables, and targeting the engine host."""
-    import ast
-    import glob
-    # The Remote tab moved to gui_feat_remote; _sync_worker stayed in gui_imgui. Text checks
-    # span the whole gui package; the AST parse stays on gui_imgui where _sync_worker lives.
-    src = open(os.path.join(ROOT, "src", "corrector", "gui_imgui.py"),
-               encoding="utf-8").read()
-    pkg = "\n".join(open(f, encoding="utf-8").read() for f in
-                    sorted(glob.glob(os.path.join(ROOT, "src", "corrector", "gui*.py"))))
-    code = "\n".join(l for l in pkg.splitlines() if not l.strip().startswith("#"))
-    assert "_sync_wizard(imgui, C)" in code, "the wizard is not shown in the Remote tab"
-    assert "_split_measurement()" in code, "the wizard must use the sofa (split) path"
-    from _gui_ast import find_fn          # _sync_worker moved to gui_workers
-    worker = find_fn("_sync_worker")
-    body = ast.unparse(worker)
-    assert "measure_split" in body, "the sync must record acoustically via measure_split"
-    assert "arrivals=True" in body, "alignment needs per-output arrival times"
 
 
 # ---- naming the AirPlay source ----------------------------------------------

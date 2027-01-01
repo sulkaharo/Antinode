@@ -112,28 +112,5 @@ def test_a_player_that_cannot_batch_still_gets_a_level_check():
     assert "batch_off" in src, "the fallback would be retried for every output"
 
 
-def test_the_LplusR_sum_is_only_measured_on_a_plain_stereo_pair():
-    """A summed pair is not a speaker.
-
-    Reported while measuring a seven-speaker room: "when measuring, we need to measure just the
-    actual speakers - measuring the mixed logical speaker will produce wrong results". The FL+FR
-    sum exists for the stereo path's inter-channel checks -- `layouts.Layout.measure_groups` says
-    so -- and nothing designs a correction from it. Beyond two outputs it costs a sweep per
-    position to measure something that is not a speaker, and puts an entry in the measurement set
-    that later stages can mistake for one.
-    """
-    from corrector.gui_workers import mixed_sum_applies
-    assert mixed_sum_applies(2), "a stereo pair still gets its sum"
-    for n in (3, 5, 6, 7, 8):
-        assert not mixed_sum_applies(n), f"{n} outputs would have measured a summed pair"
 
 
-def test_a_seven_speaker_room_measures_exactly_seven_groups():
-    from corrector import layouts
-    from corrector.gui_workers import mixed_sum_applies
-    n_out = 7
-    groups = [[c] for c in range(n_out)]
-    if mixed_sum_applies(n_out):
-        groups.append([0, 1])
-    assert len(groups) == 7, groups
-    assert all(len(g) == 1 for g in groups), "a group with two channels is two speakers at once"

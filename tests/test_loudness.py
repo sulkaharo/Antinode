@@ -59,6 +59,6 @@ def test_one_owner_for_the_filter_parameters():
     assert p == {"reference_level": -20.0, "low_boost": L.LOW_BOOST, "high_boost": L.HIGH_BOOST}
     import pathlib
     root = pathlib.Path(__file__).resolve().parent.parent / "src" / "corrector"
-    for name in ("gui_imgui.py", "runtime.py", "remote.py"):
+    for name in ("runtime.py", "remote.py"):
         src = (root / name).read_text()
         assert '"low_boost": 8.0' not in src, f"{name} still hardcodes the old constant"

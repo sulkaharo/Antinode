@@ -101,51 +101,10 @@ def _persisted_keys() -> set:
     raise AssertionError("_save_settings not found in any gui_* module")
 
 
-def test_every_persisted_desktop_setting_is_classified():
-    """A new key in settings.json must be declared a desktop preference or an appliance fact.
-
-    Not bureaucracy: every instance of this bug class began as a field somebody added to `U` and
-    persisted without asking which machine owns it. The question has to be answered when the field
-    is added, because by the time the symptom arrives -- a volume that moved when a tab opened -- it
-    is fifteen fields away from the code that caused it.
-    """
-    unclassified = sorted(_persisted_keys() - DESKTOP_ONLY - APPLIANCE_FACTS_STILL_ON_THE_DESKTOP)
-    assert not unclassified, (
-        "new persisted setting(s) with no stated owner: " + ", ".join(unclassified)
-        + ". Decide which machine owns each (AGENTS.md, 'Where state lives'): a desktop preference "
-          "goes in DESKTOP_ONLY and must never travel; an appliance fact belongs on the appliance, "
-          "and until it lives there it goes in APPLIANCE_FACTS_STILL_ON_THE_DESKTOP with an entry "
-          "in docs/agent-todo.md D3.")
 
 
-def test_the_debt_list_is_honest():
-    """Every key claimed as outstanding debt is really still being written by the desktop.
-
-    Without this the list rots in the comfortable direction: a field gets moved to the appliance,
-    nobody prunes the entry, and the list overstates the problem until somebody trusts it and
-    "fixes" a field that was fixed a year ago. It also forces the pruning to be deliberate -- the
-    test goes red the moment a debt key stops being persisted, which is exactly when someone should
-    be recording in the todo that D3 advanced.
-    """
-    keys = _persisted_keys()
-    settled = sorted(APPLIANCE_FACTS_STILL_ON_THE_DESKTOP - keys)
-    assert not settled, (
-        "these appliance facts are no longer persisted by the desktop, so the debt list is stale: "
-        + ", ".join(settled)
-        + ". Remove them from APPLIANCE_FACTS_STILL_ON_THE_DESKTOP and record the progress under "
-          "D3 in docs/agent-todo.md.")
 
 
-def test_the_desktop_still_owns_something():
-    """A sanity check on the parser, so the two lists above cannot both pass by matching nothing.
-
-    `_persisted_keys` reads the source; a refactor that renames `save_settings` or builds its dict
-    programmatically would make it return an empty set, and every assertion here would pass
-    vacuously. That is the failure mode this whole branch is about.
-    """
-    keys = _persisted_keys()
-    assert len(keys) >= 20, f"only {len(keys)} persisted keys found; the parser has lost the dict"
-    assert "remote_host" in keys, "the parser is not reading _save_settings' real dict"
 
 
 def test_passthrough_does_not_write_down_the_bus_parameters_as_constants():

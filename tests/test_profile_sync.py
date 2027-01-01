@@ -71,40 +71,6 @@ def test_internal_working_slots_are_not_pushed():
     assert sorted(out["skipped"]) == ["~current", "~session"]
 
 
-def test_deleting_a_profile_removes_it_from_the_appliance_too(monkeypatch, tmp_path):
-    """A library split across two machines that only deletes on one grows a second copy of
-    everything you have thrown away -- and the appliance's picker, which is what a phone shows,
-    keeps offering designs that no longer exist anywhere you can see them.
-
-    Deleting what you are looking at, by name, is a different act from a sync that deletes on its
-    own; the latter still does not exist.
-    """
-    from corrector import gui_imgui as G, gui_workers as W, store
-    from corrector.gui_core import U
-    gone = []
-
-    class FakeRT:
-        def delete_profile(self, name):
-            gone.append(name)
-            return ""
-
-    saved = U.remote_host, W.RT, store.delete_profile, W._refresh_store, W._save_settings
-    try:
-        U.remote_host = "pi.local:8080"
-        W.RT = lambda: FakeRT()
-        store.delete_profile = lambda n: None
-        W._refresh_store = lambda: None
-        W._save_settings = lambda: None
-        G._delete_profile_worker("Old design")
-        assert gone == ["Old design"], "the appliance must lose it too"
-        assert "appliance" in U.status, U.status
-
-        # ...and with no appliance configured it is a purely local delete, with no error.
-        gone.clear(); U.remote_host = ""
-        G._delete_profile_worker("Another")
-        assert gone == []
-    finally:
-        U.remote_host, W.RT, store.delete_profile, W._refresh_store, W._save_settings = saved
 
 
 def test_a_sync_never_engages_what_it_sends(monkeypatch):

@@ -17,11 +17,9 @@ Two rules that go with it:
 
 ## Do not read these whole
 
-* `gui_workers.py` -- 2204 lines
-* `web_app.py` -- 2192 lines
+* `web_app.py` -- 2205 lines
 * `remote.py` -- 1469 lines
 * `design.py` -- 1403 lines
-* `gui_feat_routing.py` -- 1289 lines
 * `export.py` -- 1220 lines
 * `parallel.py` -- 1164 lines
 * `hardware.py` -- 1028 lines
@@ -82,7 +80,7 @@ Share the capture loopback between the correction engine and the live telemetry 
 
 `rc_path`, `native`, `shared_capture`, `tap_capture`, `clear_stale_ring`
 
-### `cli.py` (408 lines)
+### `cli.py` (432 lines)
 
 Command-line entry point.
 
@@ -178,105 +176,11 @@ Get the program onto the bus, whatever the program happens to be.
 
 `binary`, `wanted`, `sources`, `tick`, `pick_now`, `why`, `winner_kind`, `running`, `source`, `ensure`, `pause`, `held_for_measure`, `resume`
 
-### `fingerprint.py` (130 lines)
+### `fingerprint.py` (135 lines)
 
 A fingerprint of the code that determines a correction filter.
 
-`module_hash`, `design_fingerprint`, `per_module`, `changed_since`
-
-### `gui.py` (342 lines)
-
-Local web GUI for measurement, correction, and playback control.
-
-`group_label`, `State`, `do_measure`, `do_design`, `grouped_irs`, `start_camilla`, `stop_camilla`, `Handler`, `run`, `run_native`
-
-### `gui_core.py` (586 lines)
-
-The GUI's core: the shared UI state (U), the engine handle (CAM), the runtime selectors (RT / HW_RT / REC), the split/mic-host logic, and the _bg b...
-
-`UI`, `RT`, `REC`, `engine_routing`, `engine_out_channels`, `HW_RT`
-
-### `gui_data.py` (581 lines)
-
-The desktop's small facts: what a profile IS, what a design WAS, where a thing is stored.
-
-`store_load_meta`, `targets_name`, `perm_repr`, `alignment_age`, `suite_axes`
-
-### `gui_feat_correct.py` (493 lines)
-
-The Correct tab and its private helpers, split out of gui_imgui.
-
-### `gui_feat_diagnose.py` (331 lines)
-
-The Diagnose tab and its private helpers, split out of gui_imgui.
-
-### `gui_feat_measure.py` (359 lines)
-
-The Measure tab and its private helpers, split out of gui_imgui.
-
-### `gui_feat_playback.py` (847 lines)
-
-The Playback tab and its private helpers, split out of gui_imgui.
-
-### `gui_feat_profiles.py` (610 lines)
-
-The Profiles tab and its private helpers, split out of gui_imgui.
-
-### `gui_feat_remote.py` (492 lines)
-
-The Remote tab and its private helpers, split out of gui_imgui.
-
-### `gui_feat_routing.py` (1289 lines)
-
-The Routing tab and its private helpers, split out of gui_imgui.
-
-`shown_layout`, `select_stored`
-
-### `gui_feat_suite.py` (217 lines)
-
-The Suite tab and its private helpers, split out of gui_imgui.
-
-### `gui_hardware.py` (304 lines)
-
-What the hardware IS, as the desktop reads it: cards, their channels, and what each can take.
-
-`device_card_name`, `output_cards`, `hw_channels`, `lf_source_ceiling`
-
-### `gui_icons.py` (69 lines)
-
-The tab-bar glyphs, drawn straight to the ImGui draw list.
-
-### `gui_imgui.py` (964 lines)
-
-Native Dear ImGui front-end (imgui-bundle), styled from the Claude Design spec (Corrector.dc.html): dark token system, custom-drawn knob + VU meter...
-
-`gui`, `play_headless`, `run`
-
-### `gui_plots.py` (466 lines)
-
-Turning a measurement or a correction into something on screen.
-
-### `gui_theme.py` (88 lines)
-
-The desktop app's visual theme: the colour palette and the ImGui style.
-
-`apply_theme`
-
-### `gui_util.py` (131 lines)
-
-Small shared view helpers used across the GUI tabs and plots: the selected speaker layout, channel-group labels, mic-calibration loading, and chann...
-
-`display_band`
-
-### `gui_widgets.py` (248 lines)
-
-Reusable, state-free ImGui widgets for the desktop app: buttons, a section header, and the rotary knob.
-
-### `gui_workers.py` (2204 lines)
-
-Everything the desktop does off the frame thread: measure, design, save, play, discover.
-
-`sweep_level_dbfs`, `mixed_sum_applies`
+`module_hash`, `design_fingerprint`, `per_module`, `changed_since`, `code_stamp`
 
 ### `hardware.py` (1028 lines)
 
@@ -362,13 +266,13 @@ What band each output actually radiates, and which band two outputs share.
 
 `strip_passband`, `shared_band`, `octaves`, `usable`, `pair_bands`, `describe`
 
-### `pinknoise.py` (306 lines)
+### `pinknoise.py` (316 lines)
 
 Band-limited pink noise, and matching speaker levels with it before a sweep.
 
-`pink`, `band_level_db`, `signal_level_db`, `trims_to_match`, `landed`, `band_for`, `run_level_match`, `verify_level_match`
+`pink`, `band_level_db`, `signal_level_db`, `trims_to_match`, `landed`, `band_for`, `run_level_match`, `verify_level_match`, `sweep_level_dbfs`
 
-### `pipeline.py` (692 lines)
+### `pipeline.py` (763 lines)
 
 Pure DSP & calibration orchestration pipeline (UI- and HTTP-agnostic).
 
@@ -391,18 +295,6 @@ Platform abstractions so the toolchain runs on macOS, Windows and Linux.
 The appliance's playback engine — however many processes it actually takes.
 
 `output_channels`, `peaks_by_out`, `PlaybackService`
-
-### `plots.py` (92 lines)
-
-Server-side plots (matplotlib -> PNG bytes) for the GUI.
-
-`response_png`, `correction_png`, `impulse_png`
-
-### `plugins.py` (73 lines)
-
-Optional algorithm plugins.
-
-`load_plugins`, `status`
 
 ### `provechain.py` (452 lines)
 
@@ -582,7 +474,7 @@ Closing the loop: measure the corrected system, and let what it says change the 
 
 `deviation_db`, `Alignment`, `align_crossover`, `Pass`, `Run`, `decide`
 
-### `web_app.py` (2192 lines)
+### `web_app.py` (2205 lines)
 
 Clean local web backend (BFF) for the modern Antinode Web/Desktop UI.
 

@@ -318,104 +318,12 @@ def test_push_profile_reports_a_missing_profile_without_raising():
     assert "failed" in msg and "no such profile" in msg
 
 
-@pytest.mark.slow
-def test_a_successful_search_always_reports_something():
-    """The bug this guards: the found-list drew only when there was MORE than one hit and the
-    status line only when there were NONE, so the commonest outcome -- exactly one host found
-    -- rendered nothing at all and a successful search was indistinguishable from a failed
-    one. The user reported it as "find on network says nothing is found" while discovery was
-    in fact working perfectly.
-    """
-    from corrector import gui_imgui as g
-    real = g.__dict__.get("_RT_CACHE")
-    import corrector.discover as disc
-    realfind = disc.find_agents
-    one = [{"app": "antinode", "host": "pi.local", "port": 8080,
-            "address": "pi.local:8080", "hostname": "pi", "profiles": 3}]
-    disc.find_agents = lambda **kw: list(one)
-    saved = (g.U.remote_host, g.U.hosts_found, g.U.hosts_msg)
-    try:
-        for pre in ("", "pi.local:8080", "10.0.0.9:8080"):
-            g.U.remote_host, g.U.hosts_found, g.U.hosts_msg = pre, [], ""
-            if real is not None:
-                real.clear()
-            g._discover_worker()
-            assert g.U.hosts_found, f"a hit was dropped (was {pre!r})"
-            assert g.U.hosts_msg, f"a successful search said nothing (was {pre!r})"
-        # An unambiguous hit with nothing configured is selected for the user, and says so.
-        g.U.remote_host, g.U.hosts_msg = "", ""
-        if real is not None:
-            real.clear()
-        g._discover_worker()
-        assert g.U.remote_host == "pi.local:8080"
-        assert "selected" in g.U.hosts_msg
-    finally:
-        disc.find_agents = realfind
-        g.U.remote_host, g.U.hosts_found, g.U.hosts_msg = saved
-        if real is not None:
-            real.clear()
 
 
-def test_the_found_list_renders_for_a_single_hit_too():
-    """Guards the specific condition that was wrong: `> 1` instead of a truth test."""
-    import glob
-    src = "\n".join(open(f, encoding="utf-8").read() for f in
-                    sorted(glob.glob(os.path.join(ROOT, "src", "corrector", "gui*.py"))))
-    code = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
-    assert "if len(U.hosts_found) > 1:" not in code, (
-        "the found list is gated on more than one hit again")
-    assert "if U.hosts_msg and not U.hosts_found:" not in code, (
-        "the status line is gated on having found NOTHING again")
-    # The Remote tab lists every instance including this computer, so the list is drawn
-    # unconditionally and the status line always renders.
-    assert "Antinode instances on this network" in code
 
 
-def test_gui_wires_discovery_and_push():
-    """The GUI must expose both, or none of this is reachable without a terminal."""
-    import glob
-    src = "\n".join(open(f, encoding="utf-8").read() for f in
-                    sorted(glob.glob(os.path.join(ROOT, "src", "corrector", "gui*.py"))))
-    code = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
-    assert "_discover_worker" in code and "find_agents" in code
-    # The GUI sends via runtime.transfer (a copy between two runtimes), not remote.push_profile
-    # -- that stayed for the CLI, which has no runtime to hold.
-    assert "_push_worker" in code and "transfer(" in code
-    # The scan lives in the Remote tab now -- one place for every remote decision, rather
-    # than the same controls repeated in Measure and Playback.
-    assert "Scan the network" in code
-    assert "def _tab_remote(" in code, "there must be a dedicated Remote tab"
-    assert "Send to Pi" in code
-    # Both must run off the UI thread: discovery waits a second, upload can take many.
-    assert "_bg(_discover_worker)" in code
-    assert "_bg(_push_worker, nm)" in code
 
 
-def test_discover_shows_the_remembered_host_before_the_slow_broadcast():
-    """A remembered Pi must appear INSTANTLY on boot, not after the ~1 s broadcast wait. The
-    worker confirms it first with one quick HTTP call and shows it, THEN broadcasts for others.
-    This checks what the UI would already be showing at the moment the (slow) broadcast runs."""
-    from corrector import gui_imgui as g
-    from corrector import discover
-    saved = (discover.describe, discover.find_agents, g.U.remote_host, g.U.hosts_found,
-             g.U.hosts_busy)
-    seen = {}
-    try:
-        g.U.remote_host, g.U.hosts_found = "antinode.local:8080", []
-        discover.describe = lambda host, port=8080, timeout=1.5: {
-            "hostname": "antinode", "host": host, "port": port, "address": f"{host}:{port}"}
-
-        def fake_find(remembered=""):
-            seen["shown"] = [h.get("hostname") for h in g.U.hosts_found]   # phase 1 already ran
-            return [{"hostname": "antinode", "host": "antinode.local", "port": 8080,
-                     "address": "antinode.local:8080"}]
-        discover.find_agents = fake_find
-        g._discover_worker()
-        assert seen["shown"] == ["antinode"], (
-            "the remembered Pi was not shown before the broadcast; boot still waits ~1 s")
-    finally:
-        (discover.describe, discover.find_agents, g.U.remote_host, g.U.hosts_found,
-         g.U.hosts_busy) = saved
 
 
 def test_a_foreign_device_index_never_reaches_an_aplay_command_line():
@@ -443,11 +351,3 @@ def test_a_foreign_device_index_never_reaches_an_aplay_command_line():
     assert "_outputs()[0]" not in src, "no private fallback to the first enumerated device"
 
 
-def test_the_desktop_does_not_send_its_own_device_index_to_another_machine():
-    """Fixed at the source as well as the destination: in a split measurement the speakers are on the
-    other machine, so which device they are is not this one's to name."""
-    import inspect
-    from corrector import gui_imgui
-    src = inspect.getsource(gui_imgui._do_measure)
-    assert "_split_measurement()" in src and 'out_dev = ""' in src, (
-        "a split measurement must not pass this machine's out_map index")

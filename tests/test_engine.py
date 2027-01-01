@@ -238,7 +238,7 @@ def test_entry_script_defaults_to_the_gui_and_survives_no_console():
     assert {"main", "selftest", "_redirect_output", "_log_path"} <= fns, sorted(fns)
     src = open(path, encoding="utf-8").read()
     code = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
-    assert '"gui", "--imgui"' in code, "the frozen app must default to the GUI"
+    assert '["gui"]' in code, "the frozen app must default to the GUI"
     assert "freeze_support" in code, "without this a child process re-runs the whole app"
     assert "sys.stdout is None" in code and "sys.stderr is None" in code
 

@@ -117,14 +117,16 @@ def design_profile(
     role_by_ch: dict[int, str] | None = None,
     name_by_ch: dict[int, str] | None = None,
     crossover_hz_by_ch: dict[int, float] | None = None,
+    lf_mode_control: bool = False,
+    lf_xo_hz: float = 120.0,
     taps: int = 16384,
     on_progress: ProgressFn | None = None,
 ) -> dict[str, Any]:
     """Run the full 5-stage room-correction design pipeline.
 
     Returns a dict with:
-      corrs, delays, gains, cap_by_ch, mask_by_ch, before_after,
-      target_name, fs, n_positions, elapsed_s.
+      corrs, delays, gains, cap_by_ch, mask_by_ch, lf_modes, lf_report,
+      before_after, target_name, fs, n_positions, elapsed_s.
     """
     t0 = time.monotonic()
 
@@ -155,12 +157,14 @@ def design_profile(
             ch_to_irs[ch] = irs
     chans = sorted(ch_to_irs)
 
-    # 2. Common-pole modal decay control (CAP biquads)
+    # 2. Common-pole modal decay control (CAP biquads) + optional multi-source LF mode nulling
     cap_by_ch: dict[int, list] = {}
     mask_by_ch: dict[int, Any] = {}
     cap_sos_by_ch: dict[int, Any] = {}
     mode_freqs = None
     t60_hint = 0.45
+    lf_modes: dict[str, Any] | None = None
+    lf_report: dict[str, Any] | None = None
     try:
         from .modal import cap_no_boost_mask, cap_sections, cap_sos, estimate_common_poles
         _tick(0.10, "cap", "Analysing room modes (CAP)...")
@@ -168,12 +172,77 @@ def design_profile(
         if modes:
             mode_freqs = [m.f_hz for m in modes]
             t60_hint = max(float(np.median([m.t60_s for m in modes])), 0.15)
+            # Optional multi-source LF spatial mode nulling (modenull): runs BEFORE CAP so modes
+            # nulled spatially are not double-corrected by per-channel CAP decay sections.
+            cap_modes = list(modes)
+            if lf_mode_control:
+                try:
+                    from .modenull import design_mode_null_lf
+                    _tick(0.12, "lf_modes", "Designing spatial LF mode nulling...")
+                    # LF-capable sources: L, R, plus any subwoofer channels present in capture
+                    lf_srcs = [c for c in chans if c in (0, 1) or roles.get(c) == "sub"]
+                    pos_irs = []
+                    for pos in positions:
+                        row = {}
+                        for gi, g in enumerate(groups):
+                            ch = int(g[0]) if isinstance(g, (list, tuple)) and g else int(gi)
+                            if ch in lf_srcs and gi in pos and pos[gi] is not None:
+                                row[ch] = pos[gi]
+                        if len(row) == len(lf_srcs):
+                            pos_irs.append(row)
+                    if len(lf_srcs) >= 2 and pos_irs:
+                        nulls = design_mode_null_lf(
+                            pos_irs, modes, fs,
+                            sources=tuple(lf_srcs),
+                            f_xo=float(lf_xo_hz),
+                            max_boost_db=float(max_boost_db),
+                        )
+                        if nulls is not None:
+                            lf_modes = {
+                                "crossover_hz": float(nulls.f_xo),
+                                "fs": int(nulls.fs),
+                                "delay_ms": round(float(nulls.latency_samples) * 1000.0 / float(nulls.fs), 3),
+                                "invert": False,
+                                "firs": nulls.firs,
+                            }
+                            lf_report = dict(nulls.report)
+                            lf_report["effort_db"] = round(float(nulls.effort_db), 1)
+                            lf_report["sources"] = list(lf_srcs)
+                            admitted = set(nulls.admitted_hz or ())
+                            cap_modes = [
+                                m for m in modes
+                                if not any(abs(m.f_hz - af) <= 2.5 for af in admitted)
+                            ]
+                        else:
+                            lf_report = {
+                                "n_nullable": 0,
+                                "n_total": len(modes),
+                                "sources": list(lf_srcs),
+                                "note": (
+                                    f"No modes confidently nullable from {len(lf_srcs)} source(s) "
+                                    "(expected with 2 symmetric mains; 2+ subs or mains + sub give more freedom)."
+                                ),
+                            }
+                    else:
+                        lf_report = {
+                            "n_nullable": 0,
+                            "n_total": len(modes),
+                            "note": "Need at least 2 LF-capable sources measured to compute spatial mode nulling.",
+                        }
+                except Exception as e:
+                    lf_report = {"n_nullable": 0, "note": f"Spatial LF skipped: {e}"}
             for ch in chans:
-                secs = cap_sections(modes, ch, fs)
+                secs = cap_sections(cap_modes, ch, fs) if cap_modes else []
                 if secs:
                     cap_by_ch[ch] = secs
                     cap_sos_by_ch[ch] = cap_sos(secs)
                     mask_by_ch[ch] = cap_no_boost_mask(secs, fs, 1 << 16)
+        elif lf_mode_control:
+            lf_report = {
+                "n_nullable": 0,
+                "n_total": 0,
+                "note": "No prominent room modes detected for spatial LF nulling.",
+            }
     except Exception:
         cap_by_ch, mask_by_ch, cap_sos_by_ch = {}, {}, {}
 
@@ -311,6 +380,8 @@ def design_profile(
         "crossover_align": xo_align_info,
         "cap_by_ch": cap_by_ch,
         "mask_by_ch": mask_by_ch,
+        "lf_modes": lf_modes,
+        "lf_report": lf_report,
         "before_after": ba,
         "target_name": target_name,
         "fs": int(fs),

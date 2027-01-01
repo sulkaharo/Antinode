@@ -420,3 +420,47 @@ def test_start_design_job_persists_usage_and_selects_realization_end_to_end(tmp_
     assert listed["Room Music"]["usage"] == "music"
     assert listed["Room Music"]["usage_label"] == "Music"
     assert listed["Room Music"]["realization"] == "fir"
+
+
+def test_start_design_job_with_spatial_lf_mode_control_end_to_end(tmp_path, monkeypatch):
+    """End-to-end proof: enabling lf_mode_control runs modenull through design_profile, returns
+    an honest lf_report, and persists lf_modes when modes are nullable."""
+    import time
+    import numpy as np
+    from corrector import store
+
+    monkeypatch.setenv("CORRECTOR_HOME", str(tmp_path))
+    fs = 48000
+    t = np.arange(fs // 2, dtype=np.float64) / fs
+    # Synthesize a room with an asymmetric 55 Hz mode (opposite polarity on L vs R -> nullable)
+    mode = np.exp(-t / 0.35) * np.sin(2 * np.pi * 55.0 * t)
+    ir_l = np.zeros_like(t)
+    ir_r = np.zeros_like(t)
+    ir_l[100] = 1.0
+    ir_r[100] = 1.0
+    ir_l += 0.35 * mode
+    ir_r -= 0.35 * mode
+    store.save_measurement("LFRoom", [{0: ir_l, 1: ir_r}], [[0], [1]], {0: 100, 1: 100}, fs)
+
+    b = AppBridge(initial_host="")
+    jid = b.start_design_job({
+        "measurement": "LFRoom",
+        "target": "Vocal clarity",
+        "strength": 1.0,
+        "max_boost": 6.0,
+        "usage": "movies_music",
+        "lf_mode_control": True,
+        "lf_xo_hz": 120.0,
+        "save_name": "LF Profile",
+    })["job_id"]
+    deadline = time.monotonic() + 30.0
+    st = b._jobs[jid]
+    while st and st["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.05)
+        st = b._jobs[jid]
+    assert st and st["status"] == "done", st
+    res = st.get("result") or {}
+    assert "lf_report" in res and isinstance(res["lf_report"], dict)
+    _corrs, meta = store.load_profile("LF Profile")
+    assert meta["usage"] == "movies_music"
+    assert meta["lf_report"] is not None

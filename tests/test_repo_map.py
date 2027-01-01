@@ -126,6 +126,17 @@ def test_no_document_names_a_module_that_does_not_exist():
         "alsamerge.py",
         # Belongs to DRC, a different project. docs/from-drc.md describes what was learned FROM it.
         "freqpoles.py",
+        # Deliberately retired legacy Dear ImGui desktop stack, replaced by React Studio UI +
+        # web_app.py. Historical post-mortems and plans still reference these files.
+        "gui.py", "gui_core.py", "gui_data.py", "gui_feat_correct.py", "gui_feat_diagnose.py",
+        "gui_feat_measure.py", "gui_feat_playback.py", "gui_feat_profiles.py",
+        "gui_feat_remote.py", "gui_feat_routing.py", "gui_feat_suite.py", "gui_hardware.py",
+        "gui_icons.py", "gui_imgui.py", "gui_plots.py", "gui_theme.py", "gui_util.py",
+        "gui_widgets.py", "gui_workers.py", "plots.py", "plugins.py",
+        "test_gui.py", "test_gui_core.py", "test_no_write_on_render.py",
+        "test_picker_shows_what_is_stored.py", "test_routing_reflects_the_appliance.py",
+        "test_routing_shows_its_own_instance.py", "test_routing_view.py",
+        "test_seat_graphs.py", "test_engaged_profile_is_the_appliances.py",
     }
 
     problems = []
@@ -161,6 +172,16 @@ def test_every_test_a_document_names_actually_exists():
                     have.add(f"{base}::{node.name}")
     assert len(have) > 500, f"only {len(have)} tests found; the scan is not seeing the suite"
 
+    retired_tests = {
+        # Retired alongside the legacy Dear ImGui desktop stack.
+        "test_gui.py", "test_no_write_on_render.py", "test_routing_view.py",
+        "test_align.py::test_every_response_curve_shares_one_reference_level",
+        "test_align.py::test_one_owner_for_the_display_reference",
+        "test_discover.py::test_a_successful_search_always_reports_something",
+        "test_no_write_on_render.py::test_a_fresh_desktop_ends_up_agreeing_with_the_appliance",
+        "test_runtime.py::test_gui_goes_through_the_runtime",
+    }
+
     problems = []
     for doc in sorted(glob.glob(os.path.join(ROOT, "docs", "*.md"))
                       + [os.path.join(ROOT, "AGENTS.md"), os.path.join(ROOT, "CLAUDE.md")]):
@@ -168,10 +189,10 @@ def test_every_test_a_document_names_actually_exists():
             text = fh.read()
         name = os.path.basename(doc)
         for ref in sorted(set(re.findall(r"`(test_[\w.]+\.py::test_\w+)`", text))):
-            if ref not in have:
+            if ref not in have and ref not in retired_tests:
                 problems.append(f"{name} names {ref}, which no longer exists")
         for ref in sorted(set(re.findall(r"`(test_\w+\.py)`", text))):
-            if ref not in files:
+            if ref not in files and ref not in retired_tests:
                 problems.append(f"{name} names test file {ref}, which no longer exists")
     assert not problems, "; ".join(problems)
 
