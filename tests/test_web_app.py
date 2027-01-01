@@ -464,3 +464,67 @@ def test_start_design_job_with_spatial_lf_mode_control_end_to_end(tmp_path, monk
     _corrs, meta = store.load_profile("LF Profile")
     assert meta["usage"] == "movies_music"
     assert meta["lf_report"] is not None
+
+
+def test_loudness_toggle_persists_and_reloads_and_bluetooth_endpoints(tmp_path, monkeypatch):
+    """End-to-end proof: loudness toggle updates profile meta.json + reloads running playback,
+    and Bluetooth GET/POST endpoints delegate cleanly to Runtime."""
+    import numpy as np
+    from corrector import store
+    from corrector.design import Correction
+    from corrector.runtime_types import Transport
+    from corrector.web_app import handle_api_get, handle_api_post
+
+    monkeypatch.setenv("CORRECTOR_HOME", str(tmp_path))
+    fir = np.zeros(1024, dtype=np.float64)
+    fir[0] = 1.0
+    c = Correction(fir=fir, fs=48000, taps=1024, latency_samples=0, level_db=0.0)
+    store.save_profile("LivingRoom", {0: c, 1: c}, {"fs": 48000, "n_channels": 2, "realization": "parallel"})
+
+    calls = []
+    bt_state = {
+        "available": True,
+        "adapter": {"name": "Antinode", "powered": True, "discoverable": False, "pairable": False},
+        "devices": [{"mac": "AA:BB:CC:DD:EE:FF", "name": "Phone", "connected": True, "trusted": True}],
+    }
+
+    class FakeRT:
+        def transport(self):
+            return Transport(running="corrected", profile="LivingRoom")
+
+        def stop(self):
+            calls.append(("stop",))
+            return Transport(running="")
+
+        def play(self, prof):
+            calls.append(("play", prof))
+            return Transport(running="corrected", profile=prof)
+
+        def bluetooth(self):
+            return dict(bt_state)
+
+        def bluetooth_discoverable(self, on):
+            bt_state["adapter"]["discoverable"] = bool(on)
+            bt_state["adapter"]["pairable"] = bool(on)
+            return ""
+
+        def bluetooth_forget(self, mac):
+            bt_state["devices"] = [d for d in bt_state["devices"] if d["mac"] != mac]
+            return ""
+
+    b = AppBridge(initial_host="")
+    b.rt = lambda: FakeRT()
+
+    code, res = handle_api_post(b, "/api/app/playback/loudness", {"enabled": True, "ref_db": -18.0})
+    assert code == 200 and res["ok"] is True
+    assert res["loudness"] is True and res["loudness_ref"] == -18.0
+    assert calls == [("stop",), ("play", "LivingRoom")]
+    _corrs, meta = store.load_profile("LivingRoom")
+    assert meta["loudness"] is True and meta["loudness_ref"] == -18.0
+
+    code, bt0 = handle_api_get(b, "/api/app/bluetooth", {})
+    assert code == 200 and bt0["available"] is True and len(bt0["devices"]) == 1
+    code, bt1 = handle_api_post(b, "/api/app/bluetooth/discoverable", {"on": True})
+    assert code == 200 and bt1["ok"] is True and bt1["adapter"]["discoverable"] is True
+    code, bt2 = handle_api_post(b, "/api/app/bluetooth/forget", {"mac": "AA:BB:CC:DD:EE:FF"})
+    assert code == 200 and bt2["ok"] is True and bt2["devices"] == []

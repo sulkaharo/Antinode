@@ -36,6 +36,11 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
   const spectrumRef = useRef<{ f: number[]; db: number[] } | null>(null)
   const [busyMsg, setBusyMsg] = useState('')
   const [errMsg, setErrMsg] = useState('')
+  const [loudRef, setLoudRef] = useState(state.loudness_ref ?? -20)
+
+  useEffect(() => {
+    setLoudRef(state.loudness_ref ?? -20)
+  }, [state.loudness_ref])
 
   useEffect(() => {
     if (!dragging && !muted) {
@@ -99,6 +104,20 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
       await onRefresh()
     } catch (e: any) {
       setErrMsg(e.message || 'Steering toggle error')
+    } finally {
+      setBusyMsg('')
+    }
+  }
+
+  const updateLoudness = async (enabled: boolean, refDb: number) => {
+    setErrMsg('')
+    setBusyMsg(enabled ? `Applying dynamic loudness (ref ${refDb} dB)...` : 'Disabling dynamic loudness...')
+    try {
+      const res = await api.setLoudness(enabled, refDb, activeProfile || undefined)
+      if (!res.ok) setErrMsg(res.error || 'Failed to update dynamic loudness')
+      await onRefresh()
+    } catch (e: any) {
+      setErrMsg(e.message || 'Loudness error')
     } finally {
       setBusyMsg('')
     }
@@ -348,6 +367,56 @@ export function PlaybackView({ state, onRefresh, onNavigate }: Props) {
                 />
                 {state.surround_steer ? 'Active' : 'Off (Static)'}
               </button>
+            </div>
+          )}
+
+          {state.profiles.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-[#1E2025]">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-medium text-[#ECEAE4]">
+                    Dynamic Loudness Compensation
+                  </div>
+                  <div className="text-[10px] text-[#666A73]">
+                    Lifts bass &amp; treble at quiet volumes below the reference level (Terhardt model)
+                  </div>
+                </div>
+                <button
+                  onClick={() => updateLoudness(!state.loudness, loudRef)}
+                  disabled={Boolean(busyMsg)}
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md border font-mono-tech text-[10px] uppercase tracking-wider transition cursor-pointer disabled:opacity-40 ${
+                    state.loudness
+                      ? 'border-[#4ADE80]/60 bg-[#4ADE80]/15 text-[#4ADE80]'
+                      : 'border-[#262930] bg-[#0F1114] text-[#8C8F96] hover:text-[#ECEAE4]'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      state.loudness ? 'bg-[#4ADE80] shadow-[0_0_6px_#4ADE80]' : 'bg-[#3A3E48]'
+                    }`}
+                  />
+                  {state.loudness ? 'Active' : 'Off'}
+                </button>
+              </div>
+              {state.loudness && (
+                <div className="flex items-center gap-3 pl-0.5">
+                  <span className="text-[10px] text-[#7C8089] shrink-0">Reference level</span>
+                  <input
+                    type="range"
+                    min={-35}
+                    max={-5}
+                    step={1}
+                    value={loudRef}
+                    onChange={(e) => setLoudRef(parseFloat(e.target.value))}
+                    onMouseUp={(e) => updateLoudness(true, parseFloat((e.target as HTMLInputElement).value))}
+                    onTouchEnd={(e) => updateLoudness(true, parseFloat((e.target as HTMLInputElement).value))}
+                    className="flex-1 studio-slider"
+                  />
+                  <span className="font-mono-tech text-[10px] text-[#E6BC78] w-12 text-right">
+                    {loudRef} dB
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>

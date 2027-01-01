@@ -324,6 +324,10 @@ class AppBridge:
                 why = f"Could not load routing: {e}"
 
         profiles = self.list_profiles(refresh_sync=refresh_sync)
+        active_nm = str(t_dict.get("profile") or "")
+        active_meta = next((p for p in profiles if p["name"] == active_nm), None)
+        if active_meta is None and profiles:
+            active_meta = profiles[0]
         return {
             "host": self.host,
             "host_label": self.host or self._host_label or "This computer",
@@ -336,6 +340,8 @@ class AppBridge:
             "output_devices": out_devs,
             "surround_steer": surround_steer,
             "can_steer": can_steer,
+            "loudness": bool(active_meta.get("loudness", False)) if active_meta else False,
+            "loudness_ref": float(active_meta.get("loudness_ref", -20.0)) if active_meta else -20.0,
             "profiles": profiles,
             "measurements": _store.list_measurements(),
             "targets": _targets.names(),
@@ -364,6 +370,8 @@ class AppBridge:
                 "usage": usage,
                 "usage_label": usage_label,
                 "lf_modes": bool(meta.get("lf_modes") or meta.get("lf_mimo")),
+                "loudness": bool(meta.get("loudness", False)),
+                "loudness_ref": float(meta.get("loudness_ref", -20.0)),
                 "latency": latency,
                 "fs": int(meta.get("fs") or 48000),
                 "channels": n_ch,
@@ -1009,6 +1017,97 @@ class AppBridge:
         except Exception as e:
             return {"ok": False, "error": f"Saved steering setting, but reload failed: {e}"}
         return {"ok": True, "surround_steer": on, "error": ""}
+
+    def set_loudness(self, enabled: bool, ref_db: float = -20.0, profile: str = "") -> dict:
+        """Toggle CamillaDSP dynamic equal-loudness compensation on the active profile."""
+        rt = self.rt()
+        try:
+            tp = rt.transport()
+            was_running = str(getattr(tp, "running", "") or "")
+            was_profile = str(getattr(tp, "profile", "") or "")
+        except Exception:
+            was_running, was_profile = "", ""
+
+        target_prof = (profile or was_profile).strip()
+        if not target_prof:
+            profs = [p for p in _store.list_profiles() if not p.startswith("~")]
+            target_prof = profs[0] if profs else ""
+        if not target_prof:
+            return {"ok": False, "error": "No profile saved yet to apply loudness to."}
+
+        meta_path = Path(_store.home()) / "profiles" / _store.safe_name(target_prof) / "meta.json"
+        if not meta_path.is_file():
+            return {"ok": False, "error": f"Profile '{target_prof}' metadata not found."}
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta["loudness"] = bool(enabled)
+            meta["loudness_ref"] = round(float(max(-40.0, min(0.0, ref_db))), 1)
+            meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        except Exception as e:
+            return {"ok": False, "error": f"Could not update profile metadata: {e}"}
+
+        # Reload running playback so CamillaDSP applies/removes the Loudness filter
+        try:
+            if self.host:
+                err = transfer(self._local, rt, target_prof, play=(was_running == "corrected"))
+                if err:
+                    return {"ok": False, "error": f"Saved loudness locally, but push failed: {err}"}
+                self._sync_cache = (0.0, "", {})
+            elif was_running == "corrected":
+                used_appliance = False
+                try:
+                    from . import remote_play as _rp
+                    if _rp.PLAY.running():
+                        used_appliance = True
+                        _rp.PLAY.stop()
+                        reload_err = _rp._resume_playback() or ""
+                        if reload_err:
+                            return {"ok": False, "error": f"Saved loudness, but reload failed: {reload_err}"}
+                except ImportError:
+                    pass
+                if not used_appliance:
+                    rt.stop()
+                    res = rt.play(target_prof)
+                    reload_err = res.error if hasattr(res, "error") else ""
+                    if reload_err:
+                        return {"ok": False, "error": f"Saved loudness, but reload failed: {reload_err}"}
+        except Exception as e:
+            return {"ok": False, "error": f"Saved loudness, but reload failed: {e}"}
+        return {
+            "ok": True,
+            "profile": target_prof,
+            "loudness": bool(enabled),
+            "loudness_ref": round(float(max(-40.0, min(0.0, ref_db))), 1),
+            "error": "",
+        }
+
+    def bluetooth_state(self) -> dict:
+        try:
+            d = self.rt().bluetooth() or {}
+            return {
+                "available": bool(d.get("available", False)),
+                "adapter": d.get("adapter") or {},
+                "devices": list(d.get("devices") or []),
+                "error": str(d.get("error") or ""),
+            }
+        except Exception as e:
+            return {"available": False, "adapter": {}, "devices": [], "error": str(e)}
+
+    def bluetooth_discoverable(self, on: bool) -> dict:
+        try:
+            err = self.rt().bluetooth_discoverable(bool(on)) or ""
+            st = self.bluetooth_state()
+            return {"ok": not err, "error": err, **st}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def bluetooth_forget(self, mac: str) -> dict:
+        try:
+            err = self.rt().bluetooth_forget(str(mac or "").strip()) or ""
+            st = self.bluetooth_state()
+            return {"ok": not err, "error": err, **st}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def test_tone(self, body: dict) -> str:
         rt = self.rt()
@@ -1980,6 +2079,8 @@ def handle_api_get(bridge: AppBridge, path: str, qs: dict) -> tuple[int, Any] | 
         return 200, bridge.live_telemetry()
     if path == "/api/app/routing":
         return 200, bridge.routing_get()
+    if path == "/api/app/bluetooth":
+        return 200, bridge.bluetooth_state()
     if path == "/api/app/profiles":
         return 200, {"profiles": bridge.list_profiles(refresh_sync=qs.get("refresh") == ["1"])}
     if path.startswith("/api/app/profiles/") and path.endswith("/curves"):
@@ -2028,6 +2129,16 @@ def handle_api_post(bridge: AppBridge, path: str, body: dict) -> tuple[int, Any]
         return 200, {"ok": not err, "error": err or ""}
     if path == "/api/app/playback/steer":
         return 200, bridge.set_surround_steer(bool(body.get("enabled", False)))
+    if path == "/api/app/playback/loudness":
+        return 200, bridge.set_loudness(
+            bool(body.get("enabled", False)),
+            float(body.get("ref_db", -20.0)),
+            str(body.get("profile") or ""),
+        )
+    if path == "/api/app/bluetooth/discoverable":
+        return 200, bridge.bluetooth_discoverable(bool(body.get("on", True)))
+    if path == "/api/app/bluetooth/forget":
+        return 200, bridge.bluetooth_forget(str(body.get("mac") or ""))
     if path == "/api/app/routing":
         return 200, bridge.routing_put(body.get("config") or {})
     if path == "/api/app/routing/preset":

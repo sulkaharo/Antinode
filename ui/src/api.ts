@@ -51,6 +51,29 @@ export const api = {
       body: JSON.stringify({ enabled }),
     }),
 
+  setLoudness: (enabled: boolean, ref_db: number, profile?: string) =>
+    req<{ ok: boolean; loudness: boolean; loudness_ref: number; error: string }>(
+      '/api/app/playback/loudness',
+      {
+        method: 'POST',
+        body: JSON.stringify({ enabled, ref_db, profile: profile || '' }),
+      }
+    ),
+
+  getBluetooth: () => req<import('./types').BluetoothState>('/api/app/bluetooth'),
+
+  setBluetoothDiscoverable: (on: boolean) =>
+    req<import('./types').BluetoothState & { ok: boolean }>('/api/app/bluetooth/discoverable', {
+      method: 'POST',
+      body: JSON.stringify({ on }),
+    }),
+
+  forgetBluetooth: (mac: string) =>
+    req<import('./types').BluetoothState & { ok: boolean }>('/api/app/bluetooth/forget', {
+      method: 'POST',
+      body: JSON.stringify({ mac }),
+    }),
+
   getLive: () => req<LiveTelemetry>('/api/app/live'),
 
   getRouting: () => req<RoutingPayload>('/api/app/routing'),

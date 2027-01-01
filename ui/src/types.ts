@@ -63,6 +63,8 @@ export interface ProfileSummary {
   usage?: 'movies_music' | 'music'
   usage_label?: string
   lf_modes?: boolean
+  loudness?: boolean
+  loudness_ref?: number
   latency: string
   fs: number
   channels: number
@@ -86,6 +88,8 @@ export interface AppState {
   output_devices: string[]
   surround_steer?: boolean
   can_steer?: boolean
+  loudness?: boolean
+  loudness_ref?: number
   profiles: ProfileSummary[]
   measurements: string[]
   targets: string[]
@@ -117,6 +121,25 @@ export interface LiveTelemetry {
   capture_db: number
   peak_db: number
   spectrum: XYCurve | null
+}
+
+export interface BluetoothDevice {
+  mac: string
+  name: string
+  connected: boolean
+  trusted: boolean
+}
+
+export interface BluetoothState {
+  available: boolean
+  adapter: {
+    name?: string
+    powered?: boolean
+    discoverable?: boolean
+    pairable?: boolean
+  }
+  devices: BluetoothDevice[]
+  error?: string
 }
 
 export interface DiagnosisFinding {

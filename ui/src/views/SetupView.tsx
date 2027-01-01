@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
+  Bluetooth,
   Check,
   Grid,
   Network,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Trash2,
   Volume2,
 } from 'lucide-react'
 import { api } from '../api'
-import type { HardwareConfig, RoutingPayload } from '../types'
+import type { BluetoothState, HardwareConfig, RoutingPayload } from '../types'
 
 interface Props {
   hostLabel: string
@@ -38,6 +40,21 @@ export function SetupView({ hostLabel, onSaved }: Props) {
   const [crossover, setCrossover] = useState<number>(80)
   const [saving, setSaving] = useState(false)
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const [bt, setBt] = useState<BluetoothState | null>(null)
+  const [btBusy, setBtBusy] = useState(false)
+
+  const loadBt = async () => {
+    try {
+      const data = await api.getBluetooth()
+      setBt(data)
+    } catch {
+      setBt({ available: false, adapter: {}, devices: [] })
+    }
+  }
+
+  useEffect(() => {
+    loadBt()
+  }, [hostLabel])
 
   const load = async () => {
     try {
@@ -914,6 +931,113 @@ export function SetupView({ hostLabel, onSaved }: Props) {
           </table>
         </div>
       )}
+
+      {/* Bluetooth Audio Pairing & Paired Devices */}
+      <div className="rounded-lg studio-panel p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Bluetooth className="w-4 h-4 text-[#7AA2D4]" />
+            <div>
+              <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-[#ECEAE4]">
+                Bluetooth Audio
+              </h2>
+              <p className="text-[11px] text-[#7C8089]">
+                {bt?.available
+                  ? `Adapter "${bt.adapter?.name || hostLabel}" — phones can pair directly when discoverable`
+                  : 'Bluetooth management is available on the Raspberry Pi appliance (BlueZ).'}
+              </p>
+            </div>
+          </div>
+          {bt?.available && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={async () => {
+                  setBtBusy(true)
+                  try {
+                    const next = !(bt.adapter?.discoverable && bt.adapter?.pairable)
+                    const res = await api.setBluetoothDiscoverable(next)
+                    setBt(res)
+                  } finally {
+                    setBtBusy(false)
+                  }
+                }}
+                disabled={btBusy}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md border font-mono-tech text-[10px] uppercase tracking-wider transition cursor-pointer disabled:opacity-40 ${
+                  bt.adapter?.discoverable && bt.adapter?.pairable
+                    ? 'border-[#4ADE80]/60 bg-[#4ADE80]/15 text-[#4ADE80]'
+                    : 'border-[#262930] bg-[#0F1114] text-[#8C8F96] hover:text-[#ECEAE4]'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    bt.adapter?.discoverable && bt.adapter?.pairable
+                      ? 'bg-[#4ADE80] shadow-[0_0_6px_#4ADE80]'
+                      : 'bg-[#3A3E48]'
+                  }`}
+                />
+                {bt.adapter?.discoverable && bt.adapter?.pairable ? 'Discoverable' : 'Hidden'}
+              </button>
+              <button
+                onClick={loadBt}
+                disabled={btBusy}
+                title="Refresh paired devices"
+                className="p-1.5 rounded-md border border-[#262930] bg-[#0F1114] text-[#8C8F96] hover:text-[#ECEAE4] cursor-pointer disabled:opacity-40"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {bt?.available && (
+          <div className="pt-2 border-t border-[#1E2025]">
+            {bt.devices.length === 0 ? (
+              <div className="text-xs text-[#666A73] py-2">
+                No Bluetooth devices paired yet. Enable Discoverable and connect from your phone.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#1C1F25]">
+                {bt.devices.map((dev) => (
+                  <div key={dev.mac} className="flex items-center justify-between gap-3 py-2">
+                    <div className="min-w-0 flex items-center gap-2.5">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          dev.connected
+                            ? 'bg-[#4ADE80] shadow-[0_0_6px_#4ADE80]'
+                            : 'bg-[#32363E]'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[#ECEAE4] truncate">
+                          {dev.name || dev.mac}
+                        </div>
+                        <div className="font-mono-tech text-[10px] text-[#666A73]">
+                          {dev.mac} · {dev.connected ? 'Connected' : 'Paired'}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        setBtBusy(true)
+                        try {
+                          const res = await api.forgetBluetooth(dev.mac)
+                          setBt(res)
+                        } finally {
+                          setBtBusy(false)
+                        }
+                      }}
+                      disabled={btBusy}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#2A2D34] bg-[#0F1114] hover:border-[#E06C65]/60 hover:text-[#E06C65] text-[10px] font-mono-tech text-[#8C8F96] cursor-pointer disabled:opacity-40"
+                    >
+                      <Trash2 className="w-3 h-3" /> Forget
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Sticky Hardware Safety Footer */}
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-[#22252A] bg-[#111316]/95 backdrop-blur px-6 py-3">
