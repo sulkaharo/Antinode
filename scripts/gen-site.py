@@ -87,6 +87,15 @@ def page(name):
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{html.escape(title)} — Antinode</title>
   <meta name="description" content="{html.escape(description)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://antinode.sulka.net/{name}.html" />
+  <meta property="og:title" content="{html.escape(title)} — Antinode" />
+  <meta property="og:description" content="{html.escape(description)}" />
+  <meta property="og:image" content="https://antinode.sulka.net/og-card.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://antinode.sulka.net/og-card.png" />
   <link rel="stylesheet" href="site.css" />
 </head>
 <body>
