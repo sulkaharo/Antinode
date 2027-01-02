@@ -326,7 +326,7 @@
         <h1>Interactive Screen Tour</h1>
         <p>Click through every view in Antinode — from wiring your speakers and measuring the room to visualising reflections, tuning bass modes, and daily playback on the Pi’s 60 fps display.</p>
       </div>
-      <div class="tour-progress" id="progressLabel">Step 1 of 7</div>
+      <div class="tour-progress" id="progressLabel">Step 1 of 11</div>
     </div>
 
     <div class="step-bar" id="stepBar" role="tablist" aria-label="Tour steps"></div>
@@ -354,7 +354,7 @@
           <button class="nav-btn primary" id="nextBtn" type="button">Next →</button>
         </div>
         <div class="kbd-hint">
-          Tip: use <kbd>←</kbd> <kbd>→</kbd> arrows or <kbd>1</kbd>–<kbd>7</kbd> keys to step through, and click any numbered marker on the screen.
+          Tip: use <kbd>←</kbd> <kbd>→</kbd> arrows to step through, and click any numbered marker on the screen.
         </div>
       </aside>
     </section>
@@ -383,17 +383,30 @@
         ]
       },
       {
-        id: 'calibrate',
-        pill: 'Calibrate',
-        tag: 'Studio Web UI · Measure & Design',
-        title: 'Measure, Diagnose & Generate Profiles',
-        summary: 'Sweep 1 to 5 listening seats with a calibrated USB microphone straight from the browser, inspect plain-English acoustic findings, and design mixed-phase or 0 ms parallel correction profiles.',
-        variants: [{ label: 'Measurements & Diagnosis', img: 'screens/ui-calibrate.png' }],
+        id: 'measure',
+        pill: 'Measure',
+        tag: 'Calibrate · Live Mic Sweep',
+        title: 'Live Room Capture & 1–5 Seat Map',
+        summary: 'Plug a calibrated USB microphone (like a UMIK-1) into the Pi or your laptop browser, upload its .txt calibration file, run an automatic level check, and sweep 1 to 5 listening positions.',
+        variants: [{ label: 'Live Capture', img: 'screens/ui-measure.png' }],
         hotspots: [
-          { n: 1, x: 77, y: 11, title: 'Generate · Measurements · Library', body: 'Move cleanly between sweeping the room, designing filters against a target curve, and managing saved profiles synced to the Pi.' },
-          { n: 2, x: 18, y: 20, title: 'Versioned Captures (v1 → v2)', body: 'Save each sweep as a new revision with a treatment note without overwriting earlier measurements or breaking active profiles.' },
-          { n: 3, x: 50, y: 45, title: 'Measured Room Response', body: 'Multi-channel magnitude response across your measured seats reveals bass peaks, cancellation nulls, and overall tonal balance.' },
-          { n: 4, x: 50, y: 84, title: 'Actionable Room Diagnosis', body: 'Findings are ranked worst-first (Severe / Moderate / Minor) with plain-language explanations separating what DSP fixes from what physical treatment fixes.' }
+          { n: 1, x: 76, y: 17, title: 'Engine Mic vs. Browser Mic', body: 'Measure with a USB mic plugged straight into the Raspberry Pi (Engine Mic) or into your laptop/phone (Browser Mic), plus upload your calibration .txt.' },
+          { n: 2, x: 43, y: 29, title: 'Seats, Sweep Length & Level Check', body: 'Choose 1, 3, or 5 seats and 2s–6s sweeps, then run Level Check to verify safe headroom and clean SNR before capturing.' },
+          { n: 3, x: 42, y: 36, title: 'Versioned Revision Save', body: 'Save as a fresh measurement series or as a new revision (v2, v3…) with a treatment note — never overwriting earlier captures or breaking active profiles.' },
+          { n: 4, x: 50, y: 50, title: 'Visual 1–5 Seat Map', body: 'Guides you across the seating area (~40 cm around MIC 1 at seated ear height) so the correction works across seats instead of a single exact spot.' }
+        ]
+      },
+      {
+        id: 'diagnose',
+        pill: 'Diagnosis',
+        tag: 'Calibrate · Acoustic Diagnosis',
+        title: 'Measured Response & Room Diagnosis',
+        summary: 'Every saved measurement is analysed automatically into plain-English findings ranked worst-first — showing both the graphs and what DSP can vs. cannot fix.',
+        variants: [{ label: 'Room Diagnosis', img: 'screens/ui-calibrate.png' }],
+        hotspots: [
+          { n: 1, x: 18, y: 20, title: 'Saved Capture Selector', body: 'Switch between any saved measurement or revision to inspect its multi-channel response and diagnosis.' },
+          { n: 2, x: 50, y: 45, title: 'Measured Room Response', body: 'Multi-channel magnitude response across your measured seats reveals bass peaks, cancellation nulls, and overall tonal balance.' },
+          { n: 3, x: 50, y: 84, title: 'Actionable Room Diagnosis', body: 'Findings are ranked worst-first (Severe / Moderate / Minor) with plain-language explanations separating what DSP fixes from what physical treatment fixes.' }
         ]
       },
       {
@@ -411,6 +424,33 @@
         ]
       },
       {
+        id: 'generate',
+        pill: 'Generate',
+        tag: 'Calibrate · Filter Design & Auto-Tune',
+        title: 'Generate Profile & Closed-Loop Validation',
+        summary: 'Design a custom correction profile from your measurement — pick a psychoacoustic target curve, choose 0 ms TV lip-sync or full FIR, and optionally re-measure through the live filter to verify and auto-refine.',
+        variants: [{ label: 'Profile Generator', img: 'screens/ui-generate.png' }],
+        hotspots: [
+          { n: 1, x: 22, y: 38, title: 'Target Curve, Strength & Max Boost', body: 'Choose from 10 curated target curves (Vocal clarity, Harman, B&K, Gentle tilt…) with live preview, correction Strength, and safe Max Boost cap.' },
+          { n: 2, x: 22, y: 65, title: '0 ms Movies & Music vs. FIR + Spatial LF', body: 'Use zero-latency fixed-pole parallel filters for TV/film lip-sync or full mixed-phase FIR for stereo music, plus optional multi-source Spatial LF Mode Control.' },
+          { n: 3, x: 68, y: 42, title: 'Live Target & Predicted Response', body: 'Previews your chosen target curve and overlays the predicted and verified room response across 20 Hz–20 kHz.' },
+          { n: 4, x: 63, y: 76, title: 'Closed-Loop Auto-Tune & Verify', body: 'Re-measure each speaker and the full acoustic sum through the active profile to verify real-world accuracy and automatically refine any residual error.' }
+        ]
+      },
+      {
+        id: 'library',
+        pill: 'Profile Library',
+        tag: 'Calibrate · Saved Profiles',
+        title: 'Profile Library & Per-Channel Filters',
+        summary: 'Inspect before/after predicted room responses and per-channel correction curves (including CAP modal damping biquads), sync profiles to the Pi, or redesign when a newer measurement revision is available.',
+        variants: [{ label: 'Profile Library', img: 'screens/ui-library.png' }],
+        hotspots: [
+          { n: 1, x: 20, y: 26, title: 'Saved Profiles & Sync State', body: 'Browse all designed profiles with their usage mode (Music FIR vs. 0 ms Movies & Music), sync status against the Pi, and newer-measurement alerts.' },
+          { n: 2, x: 64, y: 47, title: 'Before / Predicted / Target Chart', body: 'Compare the uncorrected room curve (red), corrected prediction (blue), and target curve (dashed gold) from 20 Hz to 20 kHz.' },
+          { n: 3, x: 54, y: 71, title: 'Per-Channel Filter Inspector', body: 'Inspect each speaker’s exact correction filter (FL, FR, C, LFE, RL, RR) including parallel banks and common-pole modal damping.' }
+        ]
+      },
+      {
         id: 'playback',
         pill: 'Playback',
         tag: 'Studio Web UI · Daily Control',
@@ -422,6 +462,18 @@
           { n: 2, x: 76, y: 18, title: 'Synced Master Output Fader', body: 'Mirrors the Pi’s physical USB rotary knob in real time — never resets your listening level on page load.' },
           { n: 3, x: 50, y: 54, title: '1-Click Filter Slots', body: 'Jump between saved profiles (e.g. 0 ms Parallel for movies/TV lip-sync, or full FIR for stereo music) with a single tap.' },
           { n: 4, x: 50, y: 82, title: 'Real-Time Analyzer', body: 'Collapsible 30 Hz live spectrum and input/output level meters streamed directly from the appliance’s loopback tap.' }
+        ]
+      },
+      {
+        id: 'algorithm',
+        pill: 'Algorithm',
+        tag: 'Built-In DSP Reference',
+        title: '5-Stage DSP Pipeline Reference',
+        summary: 'Built right into the app: a complete technical breakdown of Antinode’s five DSP stages — from frequency-dependent windowing and common-pole modal decay control to orthogonal spatial LF mode nulling.',
+        variants: [{ label: 'Algorithm Reference', img: 'screens/ui-algorithm.png' }],
+        hotspots: [
+          { n: 1, x: 50, y: 49, title: 'Four Distinct Acoustic Problems', body: 'Explains why Antinode separates modal ringing, spatial room modes, perceptual magnitude response, and multichannel coherence instead of applying static EQ.' },
+          { n: 2, x: 50, y: 78, title: 'Interactive 5-Stage Signal Pipeline', body: 'Click any stage (analyze.py, modal.py, modenull.py, parallel.py, loudness.py) to jump directly to its math, parameters, and source module.' }
         ]
       },
       {
@@ -587,7 +639,6 @@
       if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
       if (e.key === 'ArrowRight') { e.preventDefault(); goTo(curStep + 1); }
       else if (e.key === 'ArrowLeft' && curStep > 0) { e.preventDefault(); goTo(curStep - 1); }
-      else if (/^[1-7]$/.test(e.key)) { goTo(Number(e.key) - 1); }
     });
 
     // Support direct hash links like tour.html#room
