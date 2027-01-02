@@ -1195,71 +1195,6 @@ export function RoomView({ state }: { state: AppState | null }) {
                     )
                   })}
 
-                {/* Measurement Reflection Ellipses (optional verification overlay) */}
-                {showEllipses &&
-                  data.ellipses.map((el, i) => (
-                    <ellipse
-                      key={`el_${i}`}
-                      cx={el.cx * S}
-                      cy={el.cy * S}
-                      rx={el.rx * S}
-                      ry={el.ry * S}
-                      transform={`rotate(${el.angle_deg} ${el.cx * S} ${el.cy * S})`}
-                      fill="none"
-                      stroke="#60A5FA"
-                      strokeOpacity="0.35"
-                      strokeWidth="2.2"
-                      strokeDasharray="8 6"
-                      pointerEvents="none"
-                    />
-                  ))}
-
-                {/* Measured distance arc when dragging/selecting a speaker */}
-                {selectedSpeakerCheck?.measured_m && (
-                  <circle
-                    cx={room.seat.x * S}
-                    cy={room.seat.y * S}
-                    r={selectedSpeakerCheck.measured_m * S}
-                    fill="none"
-                    stroke="#4ADE80"
-                    strokeOpacity="0.45"
-                    strokeWidth="2"
-                    strokeDasharray="10 8"
-                    pointerEvents="none"
-                  />
-                )}
-
-                {/* Reflection Bounce Rays */}
-                {visibleReflections.map((r, i) => {
-                  const sp = room.speakers[r.speaker]
-                  if (!sp) return null
-                  const col = r.measured ? '#E6BC78' : '#60A5FA'
-                  return (
-                    <g key={`ray_${i}`} pointerEvents="none">
-                      <line
-                        x1={sp.x * S}
-                        y1={sp.y * S}
-                        x2={r.hit[0] * S}
-                        y2={r.hit[1] * S}
-                        stroke={col}
-                        strokeWidth="2.8"
-                        strokeOpacity="0.8"
-                        strokeDasharray="7 5"
-                      />
-                      <line
-                        x1={r.hit[0] * S}
-                        y1={r.hit[1] * S}
-                        x2={room.seat.x * S}
-                        y2={room.seat.y * S}
-                        stroke={col}
-                        strokeWidth="2.8"
-                        strokeOpacity="0.8"
-                      />
-                      <circle cx={r.hit[0] * S} cy={r.hit[1] * S} r="7.5" fill={col} />
-                    </g>
-                  )
-                })}
-
                 {/* Room Walls + Openings + Length Labels */}
                 {room.polygon.map((_, ei) => {
                   const { a, b, len, tx, ty, nx, ny, mid } = edgeGeom(room.polygon, ei)
@@ -1467,6 +1402,70 @@ export function RoomView({ state }: { state: AppState | null }) {
                     )
                   })}
 
+                {/* Measurement Reflection Ellipses & Distance Arc (above furniture) */}
+                {showEllipses &&
+                  data.ellipses.map((el, i) => (
+                    <ellipse
+                      key={`el_${i}`}
+                      cx={el.cx * S}
+                      cy={el.cy * S}
+                      rx={el.rx * S}
+                      ry={el.ry * S}
+                      transform={`rotate(${el.angle_deg} ${el.cx * S} ${el.cy * S})`}
+                      fill="none"
+                      stroke="#60A5FA"
+                      strokeOpacity="0.4"
+                      strokeWidth="2.2"
+                      strokeDasharray="8 6"
+                      pointerEvents="none"
+                    />
+                  ))}
+
+                {selectedSpeakerCheck?.measured_m && (
+                  <circle
+                    cx={room.seat.x * S}
+                    cy={room.seat.y * S}
+                    r={selectedSpeakerCheck.measured_m * S}
+                    fill="none"
+                    stroke="#4ADE80"
+                    strokeOpacity="0.45"
+                    strokeWidth="2"
+                    strokeDasharray="10 8"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {/* Reflection Bounce Rays (above walls & furniture so never hidden) */}
+                {visibleReflections.map((r, i) => {
+                  const sp = room.speakers[r.speaker]
+                  if (!sp) return null
+                  const col = r.measured ? '#E6BC78' : '#60A5FA'
+                  return (
+                    <g key={`ray_${i}`} pointerEvents="none">
+                      <line
+                        x1={sp.x * S}
+                        y1={sp.y * S}
+                        x2={r.hit[0] * S}
+                        y2={r.hit[1] * S}
+                        stroke={col}
+                        strokeWidth="2.8"
+                        strokeOpacity="0.88"
+                        strokeDasharray="7 5"
+                      />
+                      <line
+                        x1={r.hit[0] * S}
+                        y1={r.hit[1] * S}
+                        x2={room.seat.x * S}
+                        y2={room.seat.y * S}
+                        stroke={col}
+                        strokeWidth="2.8"
+                        strokeOpacity="0.88"
+                      />
+                      <circle cx={r.hit[0] * S} cy={r.hit[1] * S} r="7.5" fill={col} />
+                    </g>
+                  )
+                })}
+
                 {/* Resolved spots from Before/After comparison (green checkmarks on floor plan) */}
                 {showImpact &&
                   (data.comparison?.resolved || []).map((res) => {
@@ -1556,48 +1555,6 @@ export function RoomView({ state }: { state: AppState | null }) {
                       )
                     }
                     return null
-                  })}
-
-                {/* Live Tape-Measure Witness Lines for Selected Speaker / Seat / Object */}
-                {selectedPoint &&
-                  witnesses.map((w) => {
-                    const mx = (selectedPoint.x + w.foot[0]) * 0.5 * S
-                    const my = (selectedPoint.y + w.foot[1]) * 0.5 * S
-                    return (
-                      <g key={`wit_${w.edge}`} pointerEvents="none">
-                        <line
-                          x1={selectedPoint.x * S}
-                          y1={selectedPoint.y * S}
-                          x2={w.foot[0] * S}
-                          y2={w.foot[1] * S}
-                          stroke="#E6BC78"
-                          strokeWidth="2"
-                          strokeDasharray="6 5"
-                          strokeOpacity="0.85"
-                        />
-                        <circle cx={w.foot[0] * S} cy={w.foot[1] * S} r="4" fill="#E6BC78" />
-                        <rect
-                          x={mx - 32}
-                          y={my - 10}
-                          width="64"
-                          height="20"
-                          rx="4"
-                          fill="#14161C"
-                          stroke="#D4A359"
-                          strokeWidth="1.4"
-                        />
-                        <text
-                          x={mx}
-                          y={my + 4}
-                          textAnchor="middle"
-                          fontSize="11.5"
-                          fill="#E6BC78"
-                          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                        >
-                          {formatLen(w.dist_m, unit)}
-                        </text>
-                      </g>
-                    )
                   })}
 
                 {/* Room Corners (Draggable) */}
@@ -1720,6 +1677,49 @@ export function RoomView({ state }: { state: AppState | null }) {
                     </g>
                   )
                 })}
+
+                {/* Live Tape-Measure Witness Lines — ALWAYS on top of all pieces, speakers & badges */}
+                {selectedPoint &&
+                  witnesses.map((w) => {
+                    const mx = (selectedPoint.x + w.foot[0]) * 0.5 * S
+                    const my = (selectedPoint.y + w.foot[1]) * 0.5 * S
+                    return (
+                      <g key={`wit_${w.edge}`} pointerEvents="none">
+                        <line
+                          x1={selectedPoint.x * S}
+                          y1={selectedPoint.y * S}
+                          x2={w.foot[0] * S}
+                          y2={w.foot[1] * S}
+                          stroke="#E6BC78"
+                          strokeWidth="2.2"
+                          strokeDasharray="6 5"
+                          strokeOpacity="0.92"
+                        />
+                        <circle cx={w.foot[0] * S} cy={w.foot[1] * S} r="4.5" fill="#E6BC78" />
+                        <rect
+                          x={mx - 34}
+                          y={my - 11}
+                          width="68"
+                          height="22"
+                          rx="4"
+                          fill="#101218"
+                          stroke="#E6BC78"
+                          strokeWidth="1.5"
+                        />
+                        <text
+                          x={mx}
+                          y={my + 4.2}
+                          textAnchor="middle"
+                          fontSize="11.5"
+                          fontWeight="600"
+                          fill="#E6BC78"
+                          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                        >
+                          {formatLen(w.dist_m, unit)}
+                        </text>
+                      </g>
+                    )
+                  })}
               </svg>
 
               {/* Inline Wall Length Editor Popover */}
