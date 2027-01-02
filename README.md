@@ -42,13 +42,14 @@ from any browser at `http://antinode.local`.
 - **[User Guide](docs/user-guide.md)** — step-by-step manual: assembling the Pi, 1-line install, channel patchbay setup, USB mic measurement, profile generation, and using the touch screen.
 - **[Hardware Guide](docs/hardware.md)** — full bill of materials, wiring, boot config, and optional TOSLINK/Pico optical input.
 - **[Algorithm Guide](docs/algorithm.md)** — DSP math, psychoacoustic regularisation, modal damping, and phase alignment.
+- **[MCP Server Guide](docs/mcp.md)** — point an AI assistant at Antinode (`http://antinode.local:8080/mcp` or `corrector mcp`) for read-only inspection, diagnostics, and guided setup.
 
 | | |
 |---|---|
 | **Inputs** | AirPlay, Bluetooth (A2DP), UPnP/DLNA, TOSLINK optical with AC-3 5.1 decoding, and HDMI through an audio extractor into the ADC ("analog direct"). The appliance decides which is playing; `/agent/sources` says which, and why. |
 | **Outputs** | Up to eight corrected channels from one card — bass management, crossovers, per-channel level and delay. A surround source uses every channel the routing has; a stereo source plays on the front pair with the subwoofer derived from it, and the screen says so ("driving 2.1 of 6.1"). |
 | **Latency** | **16 ms** end to end in analog direct; **42 ms** on the optical input. See [lip sync](#lip-sync-and-why-there-are-two-hdmi-paths) for why both exist. |
-| **Control** | The built-in Studio Web UI (`http://antinode.local`, works in any browser on phone, tablet, Mac, or PC — including full USB mic measurement, calibration, and routing), optional native Mac/Windows desktop launcher, a physical knob, Home Assistant over MQTT, and the touch screen. |
+| **Control** | The built-in Studio Web UI (`http://antinode.local`, works in any browser on phone, tablet, Mac, or PC — including full USB mic measurement, calibration, and routing), optional native Mac/Windows desktop launcher, a physical knob, Home Assistant over MQTT, the touch screen, and a read-only [MCP server](docs/mcp.md) (`/mcp` or `corrector mcp`) for AI assistants. |
 | **Platform** | macOS is developed and used daily; the Pi appliance runs continuously. Windows and Linux desktop code paths are covered by tests but **have not been run on real hardware** — expect rough edges, and please report them. |
 
 ---
@@ -115,7 +116,7 @@ behind the sound. That is deliberate: lip sync first, graphs second. The meters 
 
 Served directly from the Pi at **`http://antinode.local`** (works in any browser on phone, tablet,
 Mac, or PC) and also available as a native macOS (`Antinode.app`) or Windows (`Antinode.exe` /
-`Antinode.lnk`) window via `pywebview`. Three cleanly separated views match how often each is used:
+`Antinode.lnk`) window via `pywebview`. Four cleanly separated views match how often each is used:
 
 ![Antinode Playback](docs/screens/ui-playback.png)
 
@@ -132,8 +133,19 @@ Mac, or PC) and also available as a native macOS (`Antinode.app`) or Windows (`A
 ![Antinode Calibrate — Measurements & Room Diagnosis](docs/screens/ui-calibrate.png)
 
 * **Calibrate** (measure & design) — plug a calibrated USB mic (e.g. UMIK-1) straight into the Pi,
-  upload your `.txt` calibration file from the browser, sweep 1/3/5 seats, inspect clickable Room
-  Diagnosis findings (*What this means* + *What you can do*), and generate or manage profiles.
+  upload your `.txt` calibration file from the browser, sweep 1/3/5 seats, save versioned
+  measurement revisions, inspect clickable Room Diagnosis findings (*What this means* + *What you
+  can do*), and generate or manage profiles.
+
+![Antinode Room — Interactive Acoustic Planner & Reflection Visualizer](docs/screens/ui-room.png)
+
+* **Room** (physical acoustics & treatment) — model your room to tape-measure precision (`cm` /
+  `in`), automatically load each profile’s speaker set, place furniture and architectural features
+  (sofas, rugs, coffee tables, bookshelves, fireplaces/columns, windows, and openings), and match
+  measured impulse-response reflections, SBIR nulls, and 2D bass modes directly onto the floor plan.
+  Hover or click any ranked **Where Dampening Helps Most** card to spotlight reflection bounce
+  rays, measured ellipses, or the 2D modal pressure heatmap, and compare versioned measurements
+  (`v1 → v2`) before and after adding physical treatment.
 
 ---
 

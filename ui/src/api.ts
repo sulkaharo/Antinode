@@ -3,6 +3,8 @@ import type {
   HardwareConfig,
   LiveTelemetry,
   MeasurementDetail,
+  RoomAnalysisResponse,
+  RoomModel,
   RoutingPayload,
 } from './types'
 
@@ -206,10 +208,10 @@ export const api = {
       { method: 'POST', body: JSON.stringify(body) }
     ),
 
-  saveMeasurement: (name: string) =>
+  saveMeasurement: (name: string, opts?: { parent?: string; note?: string }) =>
     req<{ ok: boolean; name?: string; measurements?: string[]; error?: string }>(
       '/api/app/measure/save',
-      { method: 'POST', body: JSON.stringify({ name }) }
+      { method: 'POST', body: JSON.stringify({ name, parent: opts?.parent || '', note: opts?.note || '' }) }
     ),
 
   clearCapture: () =>
@@ -269,6 +271,21 @@ export const api = {
       error: string
       result: any
     }>(`/api/app/jobs/${encodeURIComponent(id)}`),
+
+  getRoom: (opts?: { profile?: string; measurement?: string; compare?: string }) => {
+    const params = new URLSearchParams()
+    if (opts?.profile) params.set('profile', opts.profile)
+    if (opts?.measurement) params.set('measurement', opts.measurement)
+    if (opts?.compare) params.set('compare', opts.compare)
+    const qs = params.toString()
+    return req<RoomAnalysisResponse>(`/api/app/room${qs ? `?${qs}` : ''}`)
+  },
+
+  updateRoom: (body: { room: RoomModel; profile?: string; measurement?: string; compare?: string; save?: boolean }) =>
+    req<RoomAnalysisResponse>('/api/app/room', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 }
 
 export interface VerifyOutcome {

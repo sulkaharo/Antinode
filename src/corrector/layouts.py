@@ -120,6 +120,83 @@ def get(key: str) -> Layout | None:
     return LAYOUTS.get(key)
 
 
+_BY_COUNT_LAYOUT: dict[int, str] = {
+    2: "2.0",
+    3: "2.1",
+    4: "4.0",
+    5: "4.1",
+    6: "5.1",
+    8: "7.1",
+}
+
+# Standard 7-channel full-range surround (7.0) for 7-channel profiles/measurements
+# when no matching hardware strip map or explicit layout key is available.
+_SEVEN_CH_CHANNELS: tuple[tuple[str, str], ...] = (
+    ("FL", "main"), ("FR", "main"), ("C", "main"),
+    ("RL", "main"), ("RR", "main"), ("SL", "main"), ("SR", "main"),
+)
+
+
+def resolve_channels(
+    channels: list[int],
+    *,
+    layout_key: str | None = None,
+    strips: list | None = None,
+) -> list[dict]:
+    """Single source of truth for mapping channel indices to (label, role) across all views.
+
+    Priority:
+      1. Hardware `strips` whenever they cover EVERY channel in `channels` (exact or superset,
+         e.g. an 8-output DAC running a 7-channel or 5-channel profile). Hardware strips are the
+         ground truth of physical DAC wiring; a narrower host (e.g. 5-strip local 4.1) is never
+         partially spliced onto a wider profile.
+      2. Explicit `layout_key` matching `len(channels)`.
+      3. Canonical `LAYOUTS` entry for `len(channels)` (plus 7.0 for 7 channels).
+      4. Generic `CH{n}` fallback for non-standard counts.
+    """
+    chans = sorted(set(int(c) for c in channels))
+    if not chans:
+        return [{"ch": 0, "label": "FL", "role": "main"}, {"ch": 1, "label": "FR", "role": "main"}]
+
+    # 1. Authoritative hardware strips covering every channel in `chans`
+    if strips:
+        strip_by_out: dict[int, tuple[str, str]] = {}
+        for s in strips:
+            if isinstance(s, dict):
+                out_i = int(s.get("out", -1))
+                nm = str(s.get("name") or "").strip().upper()
+                rl = str(s.get("role") or "main").lower()
+            else:
+                out_i = int(getattr(s, "out", -1))
+                nm = str(getattr(s, "name", "") or "").strip().upper()
+                rl = str(getattr(s, "role", "main") or "main").lower()
+            if out_i >= 0:
+                strip_by_out[out_i] = (nm or f"CH{out_i + 1}", "sub" if rl in ("sub", "lfe") else "main")
+        if all(c in strip_by_out for c in chans):
+            return [{"ch": ch, "label": strip_by_out[ch][0], "role": strip_by_out[ch][1]}
+                    for ch in chans]
+
+    # 2. Explicit layout key
+    if layout_key:
+        lay = get(str(layout_key))
+        if lay is not None and lay.n_channels == len(chans):
+            return [{"ch": ch, "label": lay.label(i).upper(), "role": lay.role(i)}
+                    for i, ch in enumerate(chans)]
+
+    # 3. Canonical layout by channel count
+    key = _BY_COUNT_LAYOUT.get(len(chans))
+    if key is not None:
+        lay = LAYOUTS[key]
+        return [{"ch": ch, "label": lay.label(i).upper(), "role": lay.role(i)}
+                for i, ch in enumerate(chans)]
+    if len(chans) == 7:
+        return [{"ch": ch, "label": _SEVEN_CH_CHANNELS[i][0], "role": _SEVEN_CH_CHANNELS[i][1]}
+                for i, ch in enumerate(chans)]
+
+    # 4. Fallback
+    return [{"ch": ch, "label": f"CH{ch + 1}", "role": "main"} for ch in chans]
+
+
 def keys() -> list[str]:
     return list(LAYOUTS)
 

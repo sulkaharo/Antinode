@@ -86,6 +86,8 @@ export function CalibrateView({ state, onRefresh }: Props) {
   const [lvlResults, setLvlResults] = useState<LevelCheckChannel[]>([])
   const [lvlSweepDb, setLvlSweepDb] = useState<number | null>(null)
   const [saveMeasName, setSaveMeasName] = useState('')
+  const [saveParent, setSaveParent] = useState('')
+  const [saveNote, setSaveNote] = useState('')
   const [micMode, setMicMode] = useState<'engine' | 'browser'>('engine')
   const [browserMics, setBrowserMics] = useState<BrowserMicDevice[]>([])
   const [selBrowserMic, setSelBrowserMic] = useState('')
@@ -226,12 +228,15 @@ export function CalibrateView({ state, onRefresh }: Props) {
 
   const saveCapturedMeasurement = async () => {
     const nm = saveMeasName.trim()
-    if (!nm) return
-    const res = await api.saveMeasurement(nm)
+    if (!nm && !saveParent) return
+    const res = await api.saveMeasurement(nm, { parent: saveParent, note: saveNote.trim() })
     if (res.ok) {
-      setCapMsg(`Saved measurement '${nm}'`)
+      const savedName = res.name || nm
+      setCapMsg(`Saved measurement '${savedName}'`)
       setSaveMeasName('')
-      setMeasName(nm)
+      setSaveParent('')
+      setSaveNote('')
+      setMeasName(savedName)
       await onRefresh(false)
       await loadMeasureSetup()
     } else {
@@ -1184,21 +1189,49 @@ export function CalibrateView({ state, onRefresh }: Props) {
                   </div>
                 )}
 
-                {/* Always-visible New Capture Name + Save */}
-                <div className="flex items-center gap-2 pt-2 border-t border-[#1E2025]">
-                  <input
-                    placeholder="New capture name (e.g. Living Room 7.1)"
-                    value={saveMeasName}
-                    onChange={(e) => setSaveMeasName(e.target.value)}
-                    className="flex-1 rounded-md border border-[#24272D] bg-[#090A0C] px-3 py-1.5 text-xs text-[#ECEAE4]"
-                  />
-                  <button
-                    onClick={saveCapturedMeasurement}
-                    disabled={!saveMeasName.trim() || (mSetup?.captured_positions || 0) === 0}
-                    className="px-3.5 py-1.5 rounded-md bg-[#4ADE80] hover:bg-[#6EE7B7] disabled:bg-[#1A1C21] disabled:text-[#585C64] text-[#0C0D0F] text-xs font-semibold uppercase tracking-wider cursor-pointer"
-                  >
-                    Save ({mSetup?.captured_positions || 0} pos)
-                  </button>
+                {/* Always-visible New Capture Name + Optional Revision Link + Save */}
+                <div className="space-y-2 pt-2 border-t border-[#1E2025]">
+                  {state.measurements.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={saveParent}
+                        onChange={(e) => setSaveParent(e.target.value)}
+                        className="rounded-md border border-[#24272D] bg-[#090A0C] px-2.5 py-1.5 text-xs text-[#C8C6BE]"
+                      >
+                        <option value="">New measurement series</option>
+                        {state.measurements.map((m) => (
+                          <option key={`par_${m}`} value={m}>
+                            New revision of: {m}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        placeholder="Note (e.g. Added back-wall panels)"
+                        value={saveNote}
+                        onChange={(e) => setSaveNote(e.target.value)}
+                        className="flex-1 min-w-[160px] rounded-md border border-[#24272D] bg-[#090A0C] px-3 py-1.5 text-xs text-[#ECEAE4]"
+                      />
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <input
+                      placeholder={
+                        saveParent
+                          ? `Optional name (auto: next revision of ${saveParent})`
+                          : 'New capture name (e.g. Living Room 7.1)'
+                      }
+                      value={saveMeasName}
+                      onChange={(e) => setSaveMeasName(e.target.value)}
+                      className="flex-1 rounded-md border border-[#24272D] bg-[#090A0C] px-3 py-1.5 text-xs text-[#ECEAE4]"
+                    />
+                    <button
+                      onClick={saveCapturedMeasurement}
+                      disabled={(!saveMeasName.trim() && !saveParent) || (mSetup?.captured_positions || 0) === 0}
+                      className="px-3.5 py-1.5 rounded-md bg-[#4ADE80] hover:bg-[#6EE7B7] disabled:bg-[#1A1C21] disabled:text-[#585C64] text-[#0C0D0F] text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                    >
+                      Save ({mSetup?.captured_positions || 0} pos)
+                    </button>
+                  </div>
                 </div>
 
                 {capMsg && <div className="font-mono-tech text-[11px] text-[#E6BC78]">{capMsg}</div>}
@@ -1438,6 +1471,7 @@ export function CalibrateView({ state, onRefresh }: Props) {
                   <div className="font-mono-tech text-[10px] text-[#7C8089] mt-1">
                     {p.target} · {p.latency}
                     {p.stale ? ' · OLDER ALGO' : needsSync ? ' · UNSYNCED' : ''}
+                    {p.newer_measurement ? ` · NEWER MEAS (${p.newer_measurement})` : ''}
                   </div>
                 </button>
               )
@@ -1447,6 +1481,27 @@ export function CalibrateView({ state, onRefresh }: Props) {
           <div className="lg:col-span-8 rounded-lg studio-panel p-5 space-y-4">
             {activeLibProf ? (
               <>
+                {activeLibProf.newer_measurement && (
+                  <div className="rounded-md border border-[#4ADE80]/35 bg-[#4ADE80]/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-[#ECEAE4]">
+                      Newer measurement revision{' '}
+                      <span className="font-mono-tech text-[#4ADE80] font-semibold">
+                        {activeLibProf.newer_measurement}
+                      </span>{' '}
+                      is available (this profile was built from <span className="font-mono-tech">{activeLibProf.source}</span>).
+                    </span>
+                    <button
+                      onClick={() => {
+                        setMeasName(activeLibProf.newer_measurement!)
+                        setProfileName(activeLibProf.name)
+                        setSubTab('design')
+                      }}
+                      className="px-3 py-1 rounded bg-[#4ADE80] hover:bg-[#6EE7B7] text-[#0C0D0F] text-[11px] font-semibold cursor-pointer"
+                    >
+                      Redesign from {activeLibProf.newer_measurement}
+                    </button>
+                  </div>
+                )}
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#1E2025] pb-3.5">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">

@@ -3,6 +3,7 @@ import {
   Activity,
   BookOpen,
   ChevronDown,
+  Compass,
   Play,
   RefreshCw,
   Server,
@@ -15,8 +16,9 @@ import { PlaybackView } from './views/PlaybackView'
 import { SetupView } from './views/SetupView'
 import { CalibrateView } from './views/CalibrateView'
 import { AlgorithmView } from './views/AlgorithmView'
+import { RoomView } from './views/RoomView'
 
-type Section = 'playback' | 'calibrate' | 'setup' | 'algorithm'
+type Section = 'playback' | 'calibrate' | 'room' | 'setup' | 'algorithm'
 
 export function App() {
   const [state, setState] = useState<AppState | null>(null)
@@ -129,6 +131,17 @@ export function App() {
             >
               <Sliders className="w-3 h-3" />
               Calibrate
+            </button>
+            <button
+              onClick={() => setSection('room')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded text-[11px] font-medium tracking-wide uppercase transition cursor-pointer ${
+                section === 'room'
+                  ? 'bg-[#1D2026] text-[#E6BC78] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] border border-[#2E323B]'
+                  : 'text-[#7C8089] hover:text-[#ECEAE4] border border-transparent'
+              }`}
+            >
+              <Compass className="w-3 h-3" />
+              Room
             </button>
             <button
               onClick={() => setSection('algorithm')}
@@ -275,6 +288,8 @@ export function App() {
       <main className="flex-1">
         {section === 'algorithm' ? (
           <AlgorithmView />
+        ) : section === 'room' ? (
+          <RoomView state={state} />
         ) : !state ? (
           <div className="max-w-md mx-auto py-24 text-center text-xs tracking-wide uppercase text-[#7C8089] flex flex-col items-center gap-3">
             <RefreshCw className="w-4 h-4 animate-spin text-[#D4A359]" />

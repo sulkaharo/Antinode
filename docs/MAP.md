@@ -17,11 +17,13 @@ Two rules that go with it:
 
 ## Do not read these whole
 
-* `web_app.py` -- 2316 lines
-* `remote.py` -- 1469 lines
+* `web_app.py` -- 2552 lines
+* `room_model.py` -- 1571 lines
+* `remote.py` -- 1505 lines
 * `design.py` -- 1403 lines
 * `export.py` -- 1220 lines
 * `parallel.py` -- 1164 lines
+* `mcp_server.py` -- 1076 lines
 * `hardware.py` -- 1028 lines
 
 ## Every module
@@ -80,7 +82,7 @@ Share the capture loopback between the correction engine and the live telemetry 
 
 `rc_path`, `native`, `shared_capture`, `tap_capture`, `clear_stale_ring`
 
-### `cli.py` (432 lines)
+### `cli.py` (442 lines)
 
 Command-line entry point.
 
@@ -206,11 +208,11 @@ A USB volume knob as the appliance's master level control.
 
 `devices`, `Knob`, `clamp`
 
-### `layouts.py` (291 lines)
+### `layouts.py` (368 lines)
 
 Named speaker setups: 2.0, 2.1, 5.1 … as one choice that informs everything else.
 
-`Layout`, `get`, `keys`, `titles`, `input_role_title`, `input_format_titles`, `infer_input_format`, `input_roles`, `infer`, `to_hardware`
+`Layout`, `get`, `resolve_channels`, `keys`, `titles`, `input_role_title`, `input_format_titles`, `infer_input_format`, `input_roles`, `infer`, `to_hardware`
 
 ### `lfalign.py` (195 lines)
 
@@ -223,6 +225,12 @@ Crossover alignment between the low-frequency path and the mains.
 Equal-loudness compensation from a parametric psychoacoustic model.
 
 `spl_at_phon`, `boosts`, `params`
+
+### `mcp_server.py` (1076 lines)
+
+Read-only Model Context Protocol (MCP) server for Antinode.
+
+`McpServer`, `serve_stdio`
 
 ### `measure.py` (376 lines)
 
@@ -308,7 +316,7 @@ Auditory thresholds and models: what is audible, as distinct from what is measur
 
 `reflection_detect_db`, `echo_threshold_db`, `reflection_verdict`, `group_delay_audible_ms`, `ripple_jnd_db`, `audible`, `roex_p`, `excitation_pattern`, `excitation_deviation_db`, `zwicker_loudness`
 
-### `remote.py` (1469 lines)
+### `remote.py` (1505 lines)
 
 Mobile web remote — a phone-friendly control surface for playback.
 
@@ -361,6 +369,12 @@ The appliance's master level: loading it, persisting it, and the knob that turns
 Generate `docs/MAP.md`: what each module owns, and what it exports.
 
 `scan`, `render`, `generate`, `main`
+
+### `room_model.py` (1571 lines)
+
+Room acoustic model — 2D floor plan + heights + furniture/obstacles matched against Antinode's impulse-response measurements to pinpoint the highes...
+
+`default_room`, `normalize_room`, `resolve_speaker_set`, `default_speaker_position`, `point_in_polygon`, `trace_first_reflections`, `solve_room_modes_2d`, `analyze_room`, `compare_room_analyses`
 
 ### `runtime.py` (659 lines)
 
@@ -426,11 +440,11 @@ Which channels the programme is actually using, and when to believe it changed.
 
 `Tracker`, `declared_active`, `describe`
 
-### `store.py` (394 lines)
+### `store.py` (499 lines)
 
 On-disk project store: named measurement sets and correction profiles.
 
-`home`, `load_settings`, `save_settings`, `list_measurements`, `measurements_newest_first`, `room_temp_c`, `save_measurement`, `load_measurement`, `measurement_layout`, `measurement_fingerprint`, `delete_measurement`, `archive_capture`, `list_captures`, `load_capture`, `list_profiles`, `safe_name`, `save_profile`, `load_profile`, `delete_profile`, `export_profile_zip`, `import_profile_zip`, `import_ir_measurement`, `profile_meta`, `profile_size_bytes`, `profile_content_hash`
+`home`, `load_settings`, `save_settings`, `list_measurements`, `measurements_newest_first`, `room_temp_c`, `save_measurement`, `load_measurement`, `measurement_layout`, `measurement_meta`, `list_measurement_metas`, `series_revisions`, `next_revision_info`, `measurement_fingerprint`, `delete_measurement`, `archive_capture`, `list_captures`, `load_capture`, `list_profiles`, `safe_name`, `save_profile`, `load_profile`, `delete_profile`, `export_profile_zip`, `import_profile_zip`, `import_ir_measurement`, `profile_meta`, `profile_size_bytes`, `profile_content_hash`, `load_room`, `save_room`
 
 ### `swallowed.py` (66 lines)
 
@@ -474,7 +488,7 @@ Closing the loop: measure the corrected system, and let what it says change the 
 
 `deviation_db`, `Alignment`, `align_crossover`, `Pass`, `Run`, `decide`
 
-### `web_app.py` (2316 lines)
+### `web_app.py` (2552 lines)
 
 Clean local web backend (BFF) for the modern Antinode Web/Desktop UI.
 

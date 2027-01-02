@@ -92,7 +92,9 @@ def room_temp_c():
 
 def save_measurement(name: str, positions: list[dict], groups: list[list[int]],
                      arrivals: dict, fs: int, cal_path: str | None = None,
-                     latency_s: float | None = None, layout: str = "") -> None:
+                     latency_s: float | None = None, layout: str = "",
+                     series: str = "", version: int | None = None,
+                     parent: str = "", note: str = "") -> None:
     """positions: list of {group_index: ir}; arrivals: {group_index: sample}.
     latency_s: measured buffering delay (for absolute-distance reconstruction).
     layout: the speaker layout these channels BELONG to.
@@ -116,6 +118,14 @@ def save_measurement(name: str, positions: list[dict], groups: list[list[int]],
         payload["room_temp_c"] = np.array(float(t_c))
     if layout:
         payload["layout"] = np.array(str(layout))
+    if series:
+        payload["series"] = np.array(str(series))
+    if version is not None:
+        payload["version"] = np.array(int(version))
+    if parent:
+        payload["parent"] = np.array(str(parent))
+    if note:
+        payload["note"] = np.array(str(note))
     if latency_s is not None:
         payload["latency_s"] = np.array(float(latency_s))
     for gi, chans in enumerate(groups):
@@ -162,6 +172,77 @@ def measurement_layout(name: str) -> str:
         return str(data["layout"]) if "layout" in data.files else ""
     except Exception:
         return ""
+
+
+def measurement_meta(name: str) -> dict:
+    """Lightweight revision & context metadata for a saved measurement (no IR payloads).
+
+    Pre-versioning `.npz` files cleanly default to `series=name, version=1, parent=""`.
+    """
+    p = os.path.join(_dir("measurements"), name + ".npz")
+    out = {
+        "name": name,
+        "series": name,
+        "version": 1,
+        "parent": "",
+        "note": "",
+        "date": "",
+        "layout": "",
+        "room_temp_c": None,
+    }
+    if not os.path.exists(p):
+        return out
+    try:
+        data = np.load(p, allow_pickle=False)
+        if "series" in data.files and str(data["series"]).strip():
+            out["series"] = str(data["series"]).strip()
+        if "version" in data.files:
+            out["version"] = max(1, int(data["version"]))
+        if "parent" in data.files:
+            out["parent"] = str(data["parent"]).strip()
+        if "note" in data.files:
+            out["note"] = str(data["note"]).strip()
+        if "date" in data.files:
+            out["date"] = str(data["date"]).strip()
+        if "layout" in data.files:
+            out["layout"] = str(data["layout"]).strip()
+        if "room_temp_c" in data.files:
+            out["room_temp_c"] = round(float(data["room_temp_c"]), 1)
+    except Exception:
+        pass
+    return out
+
+
+def list_measurement_metas() -> list[dict]:
+    """Metadata for every saved measurement, sorted by series then version."""
+    metas = [measurement_meta(n) for n in list_measurements()]
+    metas.sort(key=lambda m: (m["series"].lower(), int(m["version"]), m["name"].lower()))
+    return metas
+
+
+def series_revisions(name: str) -> list[dict]:
+    """All measurement revisions sharing the same series as `name`, ordered by version."""
+    if not name:
+        return []
+    target = measurement_meta(name)
+    series = target["series"]
+    revs = [m for m in list_measurement_metas() if m["series"] == series]
+    revs.sort(key=lambda m: (int(m["version"]), m["date"], m["name"]))
+    return revs
+
+
+def next_revision_info(parent_name: str) -> tuple[str, str, int]:
+    """Return `(suggested_name, series, next_version)` for a new revision of `parent_name`."""
+    pmeta = measurement_meta(parent_name)
+    series = pmeta["series"]
+    existing = series_revisions(parent_name)
+    next_v = max([int(m["version"]) for m in existing] + [1]) + 1
+    existing_names = set(list_measurements())
+    candidate = f"{series} v{next_v}"
+    while candidate in existing_names:
+        next_v += 1
+        candidate = f"{series} v{next_v}"
+    return candidate, series, next_v
 
 
 def measurement_fingerprint(name: str) -> str:
@@ -391,3 +472,27 @@ def profile_content_hash(name: str) -> str:
             h.update(fh.read())
         h.update(b"\x00")
     return h.hexdigest()
+
+
+# ---- room acoustic model ----------------------------------------------------
+
+def load_room() -> dict | None:
+    """Load the persisted 2D room model from ~/.corrector/room.json, or None."""
+    p = os.path.join(home(), "room.json")
+    try:
+        with open(p, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def save_room(room: dict) -> None:
+    """Persist the 2D room model to ~/.corrector/room.json."""
+    p = os.path.join(home(), "room.json")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(room, fh, indent=2)
+    os.replace(tmp, p)
+

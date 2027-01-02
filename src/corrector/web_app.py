@@ -29,6 +29,7 @@ import numpy as np
 from . import diagnose as _diag
 from . import hardware as _hw
 from . import layouts as _lay
+from . import room_model as _room
 from . import store as _store
 from . import targets as _targets
 from .analyze import smooth_erb
@@ -344,12 +345,21 @@ class AppBridge:
             "loudness_ref": float(active_meta.get("loudness_ref", -20.0)) if active_meta else -20.0,
             "profiles": profiles,
             "measurements": _store.list_measurements(),
+            "measurement_metas": _store.list_measurement_metas(),
             "targets": _targets.names(),
             "layouts": _lay.keys(),
         }
 
     def list_profiles(self, refresh_sync: bool = False) -> list[dict]:
         cmp_map = self._compare_cached(force=refresh_sync)
+        all_meas_metas = _store.list_measurement_metas()
+        latest_by_series: dict[str, dict] = {}
+        for mm in all_meas_metas:
+            ser = mm["series"]
+            prev = latest_by_series.get(ser)
+            if prev is None or int(mm["version"]) > int(prev["version"]):
+                latest_by_series[ser] = mm
+        meta_by_meas = {mm["name"]: mm for mm in all_meas_metas}
         out = []
         for nm in _store.list_profiles():
             if nm.startswith("~"):
@@ -363,6 +373,13 @@ class AppBridge:
             sync_state = cmp_map.get(nm, "same" if not self.host else "unknown")
             ch_map = meta.get("channels")
             n_ch = len(ch_map) if isinstance(ch_map, dict) else int(meta.get("n_channels") or meta.get("channels") or 0)
+            src_name = str(meta.get("source") or "")
+            newer_meas = ""
+            if src_name and src_name in meta_by_meas:
+                sm = meta_by_meas[src_name]
+                lat_m = latest_by_series.get(sm["series"])
+                if lat_m and int(lat_m["version"]) > int(sm["version"]):
+                    newer_meas = lat_m["name"]
             out.append({
                 "name": nm,
                 "target": str(meta.get("target") or "default"),
@@ -376,7 +393,8 @@ class AppBridge:
                 "fs": int(meta.get("fs") or 48000),
                 "channels": n_ch,
                 "created": str(meta.get("created") or ""),
-                "source": str(meta.get("source") or ""),
+                "source": src_name,
+                "newer_measurement": newer_meas,
                 "stale": stale,
                 "stale_files": stale_files,
                 "sync": sync_state,
@@ -394,14 +412,20 @@ class AppBridge:
                 "after": _downsample_xy(ba["f"], ba.get("after", [])),
                 "target": _downsample_xy(ba["f"], ba.get("target", [])),
             }
-        name_by_ch: dict[int, str] = {}
+        strips = None
         try:
             cfg = self.rt().get_config()
             if cfg is not None:
                 cfg.normalise()
-                name_by_ch = {int(s.out): str(s.name).upper() for s in cfg.strips}
+                strips = cfg.strips
         except Exception:
             pass
+        ch_dict = meta.get("channels") if isinstance(meta.get("channels"), dict) else {}
+        chans = sorted(int(k) for k in ch_dict.keys() if str(k).isdigit())
+        src = str(meta.get("source") or "").strip()
+        lay_key = str(meta.get("layout") or "") or (_store.measurement_layout(src) if src else "")
+        resolved = _lay.resolve_channels(chans, layout_key=lay_key or None, strips=strips)
+        name_by_ch = {int(r["ch"]): str(r["label"]) for r in resolved}
         return {
             "name": name,
             "meta": meta,
@@ -625,6 +649,20 @@ class AppBridge:
         positions, groups, _arrivals, fs, cal_path, _lat = _store.load_measurement(name)
         curves = []
         grid = np.geomspace(20.0, 20000.0, 220)
+        single_chans = sorted(int(g[0]) for g in groups if isinstance(g, list) and len(g) == 1)
+        strips = None
+        try:
+            cfg = self.rt().get_config()
+            if cfg is not None:
+                cfg.normalise()
+                strips = cfg.strips
+        except Exception:
+            pass
+        lay_key = _store.measurement_layout(name)
+        ch_labels = {
+            int(r["ch"]): str(r["label"])
+            for r in _lay.resolve_channels(single_chans, layout_key=lay_key or None, strips=strips)
+        }
         for gi, g in enumerate(groups):
             irs = [pos[gi] for pos in positions if gi in pos and pos[gi] is not None]
             if not irs:
@@ -638,7 +676,7 @@ class AppBridge:
             avg = np.mean(mags, axis=0)
             avg = avg - np.median(avg[(grid >= 200) & (grid <= 2000)])
             sm = smooth_erb(grid, avg, "db")
-            lbl = f"Ch {g[0] + 1}" if isinstance(g, list) and len(g) == 1 else str(g)
+            lbl = ch_labels.get(int(g[0]), f"Ch {g[0] + 1}") if isinstance(g, list) and len(g) == 1 else str(g)
             curves.append({
                 "label": lbl,
                 "f": [round(float(x), 1) for x in grid],
@@ -660,12 +698,15 @@ class AppBridge:
                 })
         except Exception:
             pass
+        mmeta = _store.measurement_meta(name)
+        mmeta["cal_path"] = cal_path or ""
         return {
             "name": name,
             "fs": int(fs),
             "n_positions": len(positions),
             "groups": [str(g) for g in groups],
-            "meta": {"cal_path": cal_path or ""},
+            "meta": mmeta,
+            "revisions": _store.series_revisions(name),
             "curves": curves,
             "summary": diag_summary,
             "findings": findings,
@@ -2051,7 +2092,15 @@ class AppBridge:
         }
 
     def measure_save(self, body: dict) -> dict:
+        parent = str(body.get("parent") or "").strip()
+        note = str(body.get("note") or "").strip()
         name = str(body.get("name") or "").strip()
+        series = ""
+        version: int | None = None
+        if parent and parent in _store.list_measurements():
+            suggested, series, version = _store.next_revision_info(parent)
+            if not name:
+                name = suggested
         if not name:
             return {"ok": False, "error": "Enter a name for this measurement"}
         if not self._capture["positions"]:
@@ -2065,8 +2114,159 @@ class AppBridge:
             cal_path=self._capture["cal_path"] or None,
             latency_s=self._capture["latency_s"],
             layout=self._capture["layout"],
+            series=series or name,
+            version=version or 1,
+            parent=parent,
+            note=note,
         )
-        return {"ok": True, "name": name, "measurements": _store.list_measurements()}
+        return {
+            "ok": True,
+            "name": name,
+            "measurements": _store.list_measurements(),
+            "measurement_metas": _store.list_measurement_metas(),
+        }
+
+    # ---- Room acoustic model ------------------------------------------------
+
+    def _cached_room_clues(self, sel_meas: str) -> tuple[dict | None, list[int]]:
+        """Cache extracted measurement clues by (name, mtime) so dragging pieces is instant."""
+        if not sel_meas:
+            return None, []
+        cache = getattr(self, "_room_clues_cache", None)
+        if cache is None:
+            cache = {}
+            self._room_clues_cache = cache
+        mp = os.path.join(_store.home(), "measurements", sel_meas + ".npz")
+        try:
+            mtime = os.path.getmtime(mp)
+        except OSError:
+            return None, []
+        hit = cache.get(sel_meas)
+        if hit and hit[0] == mtime:
+            return hit[1], hit[2]
+        try:
+            positions, groups, raw_arr, fs, _cal, lat = _store.load_measurement(sel_meas)
+            arr_by_ch = {
+                int(groups[gi][0]): val
+                for gi, val in (raw_arr or {}).items()
+                if gi < len(groups) and len(groups[gi]) == 1
+            }
+            clues = _room._extract_measurement_clues(positions, groups, arr_by_ch, int(fs), lat)
+            chans = sorted(int(g[0]) for g in groups if len(g) == 1)
+            cache[sel_meas] = (mtime, clues, chans)
+            return clues, chans
+        except Exception:
+            return None, []
+
+    def _resolve_room_context(self, profile: str = "", measurement: str = "") -> tuple[str, str, list[dict], dict | None]:
+        """Resolve (selected_profile, selected_measurement, active_speakers, cached_clues)."""
+        profiles = _store.list_profiles()
+        measurements = _store.list_measurements()
+        sel_prof = str(profile or "").strip()
+        sel_meas = str(measurement or "").strip()
+
+        # Default to active transport profile -> first profile -> latest measurement
+        if not sel_prof and not sel_meas:
+            try:
+                tp = self.rt().transport()
+                if tp and getattr(tp, "profile", "") and tp.profile in profiles:
+                    sel_prof = tp.profile
+            except Exception:
+                pass
+            if not sel_prof and profiles:
+                sel_prof = profiles[0]
+            elif not sel_prof and measurements:
+                sel_meas = measurements[-1]
+
+        channels: list[int] = []
+        layout_key: str | None = None
+        if sel_prof and sel_prof in profiles:
+            meta = _store.profile_meta(sel_prof)
+            ch_dict = meta.get("channels") if isinstance(meta.get("channels"), dict) else {}
+            channels = sorted(int(k) for k in ch_dict.keys() if str(k).isdigit())
+            src = str(meta.get("source") or "").strip()
+            if not sel_meas and src and src in measurements:
+                sel_meas = src
+            if meta.get("layout"):
+                layout_key = str(meta.get("layout"))
+
+        clues = None
+        if sel_meas and sel_meas in measurements:
+            if not layout_key:
+                ml = _store.measurement_layout(sel_meas)
+                if ml:
+                    layout_key = ml
+            clues, meas_chans = self._cached_room_clues(sel_meas)
+            if not channels:
+                channels = meas_chans
+
+        # Cache host strip map for 5s to avoid blocking drag-save on LAN round-trips
+        now = time.monotonic()
+        scache = getattr(self, "_room_strips_cache", (0.0, "", []))
+        if scache[1] == self.host and (now - scache[0]) < 5.0:
+            hw_strips = scache[2]
+        else:
+            hw_strips = []
+            try:
+                cfg = self.rt().get_config()
+                if cfg is not None:
+                    hw_strips = [
+                        {"out": s.out, "name": s.name, "role": s.role}
+                        for s in (getattr(cfg, "strips", None) or [])
+                    ]
+            except Exception:
+                pass
+            self._room_strips_cache = (now, self.host, hw_strips)
+
+        if not channels and hw_strips:
+            channels = [int(s["out"]) for s in hw_strips]
+
+        active_speakers = _room.resolve_speaker_set(channels, hw_strips=hw_strips, layout_key=layout_key)
+        return sel_prof, sel_meas, active_speakers, clues
+
+    def _attach_room_compare(self, analysis: dict, norm_room: dict, active_speakers: list[dict],
+                             sel_meas: str, compare: str) -> dict:
+        cmp_name = str(compare or "").strip()
+        if cmp_name and cmp_name != sel_meas and cmp_name in _store.list_measurements():
+            base_clues, _ = self._cached_room_clues(cmp_name)
+            if base_clues is not None:
+                base_analysis = _room.analyze_room(norm_room, active_speakers, clues=base_clues)
+                analysis = _room.compare_room_analyses(analysis, base_analysis, baseline_name=cmp_name)
+        analysis["compare_measurement"] = cmp_name if (cmp_name and cmp_name != sel_meas) else ""
+        analysis["revisions"] = _store.series_revisions(sel_meas) if sel_meas else []
+        analysis["measurement_metas"] = _store.list_measurement_metas()
+        return analysis
+
+    def room_get(self, profile: str = "", measurement: str = "", compare: str = "") -> dict:
+        raw = _store.load_room() or _room.default_room()
+        sel_prof, sel_meas, active_speakers, clues = self._resolve_room_context(profile, measurement)
+        analysis = _room.analyze_room(raw, active_speakers, clues=clues)
+        analysis = self._attach_room_compare(analysis, analysis["room"], active_speakers, sel_meas, compare)
+        analysis["selected_profile"] = sel_prof
+        analysis["selected_measurement"] = sel_meas
+        analysis["profiles"] = _store.list_profiles()
+        analysis["measurements"] = _store.list_measurements()
+        return analysis
+
+    def room_update(self, body: dict) -> dict:
+        raw = body.get("room") if isinstance(body.get("room"), dict) else (_store.load_room() or _room.default_room())
+        norm = _room.normalize_room(raw)
+        if body.get("save", True):
+            _store.save_room(norm)
+        sel_prof, sel_meas, active_speakers, clues = self._resolve_room_context(
+            str(body.get("profile") or ""),
+            str(body.get("measurement") or ""),
+        )
+        analysis = _room.analyze_room(norm, active_speakers, clues=clues)
+        analysis = self._attach_room_compare(
+            analysis, norm, active_speakers, sel_meas, str(body.get("compare") or "")
+        )
+        analysis["selected_profile"] = sel_prof
+        analysis["selected_measurement"] = sel_meas
+        analysis["profiles"] = _store.list_profiles()
+        analysis["measurements"] = _store.list_measurements()
+        analysis["saved"] = bool(body.get("save", True))
+        return analysis
 
 
 def handle_api_get(bridge: AppBridge, path: str, qs: dict) -> tuple[int, Any] | None:
@@ -2095,6 +2295,12 @@ def handle_api_get(bridge: AppBridge, path: str, qs: dict) -> tuple[int, Any] | 
         return 200, bridge.measurement_detail(nm)
     if path == "/api/app/measure/setup":
         return 200, bridge.measure_setup()
+    if path == "/api/app/room":
+        return 200, bridge.room_get(
+            profile=(qs.get("profile") or [""])[0],
+            measurement=(qs.get("measurement") or [""])[0],
+            compare=(qs.get("compare") or [""])[0],
+        )
     if path.startswith("/api/app/jobs/"):
         jid = path[len("/api/app/jobs/"):]
         j = bridge._jobs.get(jid)
@@ -2196,6 +2402,8 @@ def handle_api_post(bridge: AppBridge, path: str, body: dict) -> tuple[int, Any]
         return 200, bridge.browser_verify_upload(body)
     if path == "/api/app/verify/refine":
         return 200, bridge.refine_from_verify(body)
+    if path == "/api/app/room":
+        return 200, bridge.room_update(body)
     return None
 
 
@@ -2214,6 +2422,10 @@ def spa_asset(path: str) -> tuple[bytes, str] | None:
 
 
 def _make_handler(bridge: AppBridge):
+    from .mcp_server import McpServer
+
+    mcp = McpServer(bridge)
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             return  # quiet by default
@@ -2227,15 +2439,31 @@ def _make_handler(bridge: AppBridge):
             self.end_headers()
             self.wfile.write(raw)
 
-        def _read_json(self) -> dict:
+        def _send_mcp(self, method: str, raw_body: bytes = b"") -> None:
+            status, payload, hdrs = mcp.handle_http(method, raw_body, self.headers)
+            self.send_response(status)
+            for k, v in hdrs.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            if payload:
+                self.wfile.write(payload)
+
+        def _read_bytes(self) -> bytes:
             n = int(self.headers.get("Content-Length", "0") or 0)
-            if n <= 0:
+            return self.rfile.read(n) if n > 0 else b""
+
+        def _read_json(self) -> dict:
+            raw = self._read_bytes()
+            if not raw:
                 return {}
-            return json.loads(self.rfile.read(n).decode("utf-8"))
+            return json.loads(raw.decode("utf-8"))
 
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+            if path == "/mcp":
+                return self._send_mcp("GET")
             qs = urllib.parse.parse_qs(parsed.query)
             try:
                 res = handle_api_get(bridge, path, qs)
@@ -2256,6 +2484,8 @@ def _make_handler(bridge: AppBridge):
 
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path
+            if path == "/mcp":
+                return self._send_mcp("POST", self._read_bytes())
             try:
                 body = self._read_json()
                 res = handle_api_post(bridge, path, body)
@@ -2264,6 +2494,12 @@ def _make_handler(bridge: AppBridge):
                 return self._send_json({"error": f"unknown endpoint {path}"}, 404)
             except Exception as e:
                 return self._send_json({"error": str(e)}, 500)
+
+        def do_DELETE(self):
+            path = urllib.parse.urlparse(self.path).path
+            if path == "/mcp":
+                return self._send_mcp("DELETE")
+            return self._send_json({"error": f"unknown endpoint {path}"}, 404)
 
     return Handler
 
