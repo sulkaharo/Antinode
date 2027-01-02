@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interactive Tour — Antinode</title>
+  <meta name="description" content="Click-through visual walkthrough of every screen in Antinode: System Setup patchbay, USB mic calibration, interactive 2D Room acoustic planner, Playback, and the 60 fps Pi touch screen." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://antinode.sulka.net/tour.html" />
+  <meta property="og:title" content="Interactive Tour — Antinode" />
+  <meta property="og:description" content="Click-through visual walkthrough of every screen in Antinode." />
+  <meta property="og:image" content="https://antinode.sulka.net/og-card.png" />
+  <link rel="stylesheet" href="site.css" />
+  <style>
+    .tour-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .tour-head h1 {
+      margin: 0 0 6px;
+      font-size: clamp(24px, 3.2vw, 34px);
+      letter-spacing: -0.02em;
+    }
+    .tour-head p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14.5px;
+      max-width: 680px;
+    }
+    .tour-progress {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--brass-hi);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+    .step-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+    .step-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 12px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s, background 0.15s;
+    }
+    .step-pill:hover { border-color: var(--border-hi); color: var(--text); }
+    .step-pill.active {
+      background: #1c1914;
+      border-color: var(--brass);
+      color: var(--brass-hi);
+    }
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      font-size: 10.5px;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #1d2028;
+      color: var(--muted);
+    }
+    .step-pill.active .step-num {
+      background: var(--brass);
+      color: #0c0d0f;
+    }
+
+    .tour-stage {
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      .tour-stage { grid-template-columns: 1fr; }
+    }
+
+    .shot-frame {
+      background: #090a0d;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 12px 36px rgba(0,0,0,0.45);
+    }
+    .shot-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: #101216;
+      font-size: 12px;
+    }
+    .shot-tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      color: var(--brass-hi);
+    }
+    .variant-tabs {
+      display: flex;
+      gap: 6px;
+    }
+    .variant-btn {
+      padding: 4px 10px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: #16181e;
+      color: var(--muted);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .variant-btn.active {
+      border-color: var(--brass);
+      background: rgba(212,163,89,0.16);
+      color: var(--brass-hi);
+    }
+
+    .shot-wrap {
+      position: relative;
+      width: 100%;
+      line-height: 0;
+      background: #090a0d;
+    }
+    .shot-wrap img {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .hotspot {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 2px solid #0c0d0f;
+      background: var(--brass);
+      color: #0c0d0f;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 0 0 4px rgba(212, 163, 89, 0.28), 0 4px 12px rgba(0, 0, 0, 0.65);
+      transition: transform 0.15s, background 0.15s, box-shadow 0.15s;
+      z-index: 4;
+    }
+    .hotspot:hover, .hotspot.active {
+      transform: translate(-50%, -50%) scale(1.18);
+      background: #f3cc84;
+      box-shadow: 0 0 0 7px rgba(230, 188, 120, 0.35), 0 4px 16px rgba(0, 0, 0, 0.8);
+      z-index: 6;
+    }
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(230, 188, 120, 0.55), 0 4px 12px rgba(0,0,0,0.65); }
+      70% { box-shadow: 0 0 0 12px rgba(230, 188, 120, 0), 0 4px 12px rgba(0,0,0,0.65); }
+      100% { box-shadow: 0 0 0 0 rgba(230, 188, 120, 0), 0 4px 12px rgba(0,0,0,0.65); }
+    }
+    .hotspot.active { animation: pulseRing 1.8s infinite; }
+
+    .tour-panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .tour-panel h2 {
+      margin: 0;
+      font-size: 18px;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+    .tour-summary {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+    .callout-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .callout {
+      text-align: left;
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #101217;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .callout:hover { border-color: var(--border-hi); background: #151820; }
+    .callout.active {
+      border-color: var(--brass);
+      background: #1a1813;
+    }
+    .callout-top {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 4px;
+    }
+    .callout-badge {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--brass);
+      color: #0c0d0f;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .callout-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .callout-body {
+      padding-left: 29px;
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.48;
+    }
+
+    .tour-nav-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 7px;
+      border: 1px solid var(--border-hi);
+      background: #16181e;
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .nav-btn:hover:not(:disabled) { border-color: var(--brass); }
+    .nav-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .nav-btn.primary {
+      background: var(--brass);
+      border-color: var(--brass);
+      color: #0c0d0f;
+    }
+    .nav-btn.primary:hover:not(:disabled) { background: var(--brass-hi); }
+    .kbd-hint {
+      font-size: 11px;
+      color: var(--dim);
+      text-align: center;
+    }
+    .kbd-hint kbd {
+      background: #16181e;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <nav class="nav">
+      <a class="brand" href="index.html">
+        <img src="antinode-logo.svg" alt="Antinode" />
+      </a>
+      <div class="nav-links">
+        <a href="index.html">Overview</a>
+        <a class="active" href="tour.html">Tour</a>
+        <a href="user-guide.html">User Guide</a>
+        <a href="hardware.html">Hardware</a>
+        <a href="algorithm.html">Algorithm</a>
+        <a href="https://github.com/sulkaharo/Antinode">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div class="tour-head">
+      <div>
+        <h1>Interactive Screen Tour</h1>
+        <p>Click through every view in Antinode — from wiring your speakers and measuring the room to visualising reflections, tuning bass modes, and daily playback on the Pi’s 60 fps display.</p>
+      </div>
+      <div class="tour-progress" id="progressLabel">Step 1 of 7</div>
+    </div>
+
+    <div class="step-bar" id="stepBar" role="tablist" aria-label="Tour steps"></div>
+
+    <section class="tour-stage" aria-live="polite">
+      <div class="shot-frame">
+        <div class="shot-bar">
+          <span class="shot-tag" id="shotTag">Studio Web UI</span>
+          <div class="variant-tabs" id="variantTabs"></div>
+        </div>
+        <div class="shot-wrap" id="shotWrap">
+          <img id="shotImg" src="screens/ui-setup.png" alt="Antinode screen" />
+          <div id="hotspotLayer"></div>
+        </div>
+      </div>
+
+      <aside class="tour-panel">
+        <div>
+          <h2 id="stepTitle">System Setup</h2>
+          <p class="tour-summary" id="stepSummary"></p>
+        </div>
+        <div class="callout-list" id="calloutList"></div>
+        <div class="tour-nav-row">
+          <button class="nav-btn" id="prevBtn" type="button">← Previous</button>
+          <button class="nav-btn primary" id="nextBtn" type="button">Next →</button>
+        </div>
+        <div class="kbd-hint">
+          Tip: use <kbd>←</kbd> <kbd>→</kbd> arrows or <kbd>1</kbd>–<kbd>7</kbd> keys to step through, and click any numbered marker on the screen.
+        </div>
+      </aside>
+    </section>
+
+    <footer>
+      <span>Antinode — Mixed-Phase Room Correction</span>
+      <span><a href="user-guide.html">Read the full User Guide →</a></span>
+    </footer>
+  </main>
+
+  <script>
+    const STEPS = [
+      {
+        id: 'setup',
+        pill: 'System Setup',
+        tag: 'Studio Web UI · Configure Once',
+        title: 'System Setup & Channel Patchbay',
+        summary: 'Wire your incoming sources to logical speaker channels and physical DAC outputs once. Everything else in Antinode — measurements, profiles, and the Room planner — inherits this exact speaker map.',
+        variants: [{ label: 'Patchbay', img: 'screens/ui-setup.png' }],
+        hotspots: [
+          { n: 1, x: 35, y: 22, title: 'Speaker Layout & Bass Management', body: 'Pick a layout preset (2.0 to 7.1), dial in the Linkwitz-Riley 4th-order crossover frequency, and toggle Phantom Center or Bass → Sub.' },
+          { n: 2, x: 76, y: 22, title: 'Capture Input & Programme Format', body: 'Choose your input (TOSLINK optical, HDMI analog direct, AirPlay, Bluetooth) and declare its incoming channel layout.' },
+          { n: 3, x: 34, y: 56, title: '3-Column Visual Patchbay', body: 'Click any node to patch Inputs → Logical Channels → Physical DAC Outputs (or switch to the compact Matrix grid view in the top right).' },
+          { n: 4, x: 81, y: 52, title: 'Channel Inspector & Test Tone', body: 'Assign channel roles, trim/delay, and physical DAC ports — then fire a pink-noise Test tone to verify every speaker wire.' },
+          { n: 5, x: 92, y: 95, title: 'Save & Apply Safety Bar', body: 'Routing edits stay in draft until you click Save & Apply, validated before CamillaDSP ever reloads.' }
+        ]
+      },
+      {
+        id: 'calibrate',
+        pill: 'Calibrate',
+        tag: 'Studio Web UI · Measure & Design',
+        title: 'Measure, Diagnose & Generate Profiles',
+        summary: 'Sweep 1 to 5 listening seats with a calibrated USB microphone straight from the browser, inspect plain-English acoustic findings, and design mixed-phase or 0 ms parallel correction profiles.',
+        variants: [{ label: 'Measurements & Diagnosis', img: 'screens/ui-calibrate.png' }],
+        hotspots: [
+          { n: 1, x: 77, y: 11, title: 'Generate · Measurements · Library', body: 'Move cleanly between sweeping the room, designing filters against a target curve, and managing saved profiles synced to the Pi.' },
+          { n: 2, x: 18, y: 20, title: 'Versioned Captures (v1 → v2)', body: 'Save each sweep as a new revision with a treatment note without overwriting earlier measurements or breaking active profiles.' },
+          { n: 3, x: 50, y: 45, title: 'Measured Room Response', body: 'Multi-channel magnitude response across your measured seats reveals bass peaks, cancellation nulls, and overall tonal balance.' },
+          { n: 4, x: 50, y: 84, title: 'Actionable Room Diagnosis', body: 'Findings are ranked worst-first (Severe / Moderate / Minor) with plain-language explanations separating what DSP fixes from what physical treatment fixes.' }
+        ]
+      },
+      {
+        id: 'room',
+        pill: 'Room Planner',
+        tag: 'Studio Web UI · Physical Acoustics',
+        title: 'Interactive Room Planner & Reflection Visualizer',
+        summary: 'Not a blind simulator — Antinode matches your real impulse responses onto a tape-measure-accurate 2D floor plan (including L-shapes, openings, wall stiffness, and furniture) so you see exactly where dampening brings the largest benefit.',
+        variants: [{ label: 'Reflection Rays', img: 'screens/ui-room.png' }],
+        hotspots: [
+          { n: 1, x: 38, y: 13, title: 'Auto Speaker Set & Tape-Measure Precision', body: 'Automatically loads the selected profile’s speakers, lets you enter exact cm/in dimensions, enable Custom shape for irregular rooms, and add furniture or columns.' },
+          { n: 2, x: 33, y: 52, title: 'Floor Plan, Reflection Rays & MIC 1..5', body: 'Golden bounce rays trace measured early reflections off walls, ceiling, and furniture back to MIC 1. Drag items or nudge with Arrow keys (Cmd/Ctrl+Z to undo).' },
+          { n: 3, x: 21, y: 91, title: 'Acoustic Layer Toggles', body: 'Toggle Impact Zones, Reflections, 2D Bass Modes (respecting concrete vs. lightweight drywall walls and columns), and Measured Ellipses.' },
+          { n: 4, x: 82, y: 48, title: 'Where Dampening Helps Most & Compare', body: 'Ranked physical treatment spots backed by measured dB, decay ms, and cm fit — plus Compare mode (v1 → v2) to watch hotspots turn green after treatment.' }
+        ]
+      },
+      {
+        id: 'playback',
+        pill: 'Playback',
+        tag: 'Studio Web UI · Daily Control',
+        title: 'Daily Playback & Live Analyzer',
+        summary: 'Fast, clean daily control from any phone, tablet, or desktop browser. The appliance owns its state, so opening the UI reflects what is playing without changing volume or active profiles.',
+        variants: [{ label: 'Playback View', img: 'screens/ui-playback.png' }],
+        hotspots: [
+          { n: 1, x: 28, y: 22, title: 'Transport & Headroom', body: 'Switch cleanly between Corrected, Bypass (raw speakers), and Standby while watching live headroom and active driven channels.' },
+          { n: 2, x: 76, y: 18, title: 'Synced Master Output Fader', body: 'Mirrors the Pi’s physical USB rotary knob in real time — never resets your listening level on page load.' },
+          { n: 3, x: 50, y: 54, title: '1-Click Filter Slots', body: 'Jump between saved profiles (e.g. 0 ms Parallel for movies/TV lip-sync, or full FIR for stereo music) with a single tap.' },
+          { n: 4, x: 50, y: 82, title: 'Real-Time Analyzer', body: 'Collapsible 30 Hz live spectrum and input/output level meters streamed directly from the appliance’s loopback tap.' }
+        ]
+      },
+      {
+        id: 'compact',
+        pill: 'Pi Display · Compact',
+        tag: '7-Inch Touch Screen · 60 fps OpenGL ES',
+        title: 'Appliance Screen — COMPACT & NOW PLAYING',
+        summary: 'Rendered directly in C over DRM/KMS and OpenGL ES at 60 fps with zero browser overhead. Swipe left or right to switch modes, or tap any instrument to enlarge it.',
+        variants: [
+          { label: 'COMPACT', img: 'screens/panel-compact.png' },
+          { label: 'NOW PLAYING', img: 'screens/panel-nowplaying.png' }
+        ],
+        hotspots: [
+          { n: 1, x: 22, y: 38, title: 'Active Source & Profile', body: 'Shows which source won the bus (AirPlay, HDMI, TOSLINK, Bluetooth), the active correction profile, and how many channels are driven.' },
+          { n: 2, x: 22, y: 76, title: 'Volume & Status', body: 'Live master volume readout and clear status indicator — dims automatically when silent and wakes on touch, knob, or music.' },
+          { n: 3, x: 72, y: 50, title: 'Four Live Analysers + Meters', body: 'Input/output meters alongside real-time spectrum, waterfall, spectrogram, and goniometer using the same colour scale as the desktop UI.' }
+        ]
+      },
+      {
+        id: 'lab',
+        pill: 'Pi Display · Lab & VU',
+        tag: '7-Inch Touch Screen · Metering',
+        title: 'Appliance Screen — LAB, BRIDGE & SPOTLIGHT',
+        summary: 'Dedicated full-screen metering modes: analog VU needles readable across the living room (BRIDGE), the 4-instrument measurement bench (LAB), or any single analyser enlarged (SPOTLIGHT).',
+        variants: [
+          { label: 'LAB', img: 'screens/panel-lab.png' },
+          { label: 'BRIDGE (VU)', img: 'screens/panel-bridge.png' },
+          { label: 'SPOTLIGHT', img: 'screens/panel-spotlight.png' }
+        ],
+        hotspots: [
+          { n: 1, x: 28, y: 30, title: 'Spectrum & Waterfall', body: 'Instantaneous frequency balance and scrolling bass/mid decay history to see room energy in real time.' },
+          { n: 2, x: 72, y: 70, title: 'Spectrogram & Goniometer', body: 'Time-frequency detail and stereo phase/width correlation — tap any quadrant to open it full screen in SPOTLIGHT.' }
+        ]
+      },
+      {
+        id: 'stage',
+        pill: 'Pi Display · 3D Room',
+        tag: '7-Inch Touch Screen · Multichannel Spatial',
+        title: 'Appliance Screen — 3D ROOM, STAGE & HAZE',
+        summary: 'Live multichannel spatial visualisers driven by per-speaker output levels and spectral bands — watch surround soundtracks and stereo mixes move around your speakers in real time.',
+        variants: [
+          { label: '3D ROOM', img: 'screens/panel-room.png' },
+          { label: 'STAGE', img: 'screens/panel-stage.png' },
+          { label: 'HAZE', img: 'screens/panel-haze.png' }
+        ],
+        hotspots: [
+          { n: 1, x: 50, y: 45, title: 'Per-Speaker Live Energy', body: 'Every configured speaker renders at its real position with live level and band energy; unused channels stay as subtle outlines.' },
+          { n: 2, x: 50, y: 72, title: 'Mix Energy Centroid', body: 'Shows where the surround mix’s perceived energy points (ITU-R BS.1770 weighted) plus dialogue vs. ambience balance.' }
+        ]
+      }
+    ];
+
+    let curStep = 0;
+    let curVariant = 0;
+    let activeSpot = 1;
+
+    const stepBar = document.getElementById('stepBar');
+    const shotTag = document.getElementById('shotTag');
+    const variantTabs = document.getElementById('variantTabs');
+    const shotImg = document.getElementById('shotImg');
+    const hotspotLayer = document.getElementById('hotspotLayer');
+    const stepTitle = document.getElementById('stepTitle');
+    const stepSummary = document.getElementById('stepSummary');
+    const calloutList = document.getElementById('calloutList');
+    const progressLabel = document.getElementById('progressLabel');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+
+    function render() {
+      const s = STEPS[curStep];
+      progressLabel.textContent = `Step ${curStep + 1} of ${STEPS.length}`;
+      shotTag.textContent = s.tag;
+      stepTitle.textContent = s.title;
+      stepSummary.textContent = s.summary;
+
+      // Top step pills
+      stepBar.innerHTML = STEPS.map((st, idx) => `
+        <button type="button" class="step-pill ${idx === curStep ? 'active' : ''}" data-step="${idx}">
+          <span class="step-num">${idx + 1}</span>
+          <span>${st.pill}</span>
+        </button>
+      `).join('');
+      stepBar.querySelectorAll('.step-pill').forEach(btn => {
+        btn.addEventListener('click', () => goTo(Number(btn.dataset.step)));
+      });
+
+      // Variant sub-tabs (for multi-mode Pi screens)
+      if (s.variants.length > 1) {
+        variantTabs.innerHTML = s.variants.map((v, idx) => `
+          <button type="button" class="variant-btn ${idx === curVariant ? 'active' : ''}" data-var="${idx}">${v.label}</button>
+        `).join('');
+        variantTabs.querySelectorAll('.variant-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            curVariant = Number(btn.dataset.var);
+            render();
+          });
+        });
+      } else {
+        variantTabs.innerHTML = '';
+      }
+
+      const v = s.variants[curVariant] || s.variants[0];
+      shotImg.src = v.img;
+      shotImg.alt = `${s.title} — ${v.label}`;
+
+      // Hotspots on image (show on primary variant so coordinates stay accurate)
+      if (curVariant === 0) {
+        hotspotLayer.innerHTML = s.hotspots.map(h => `
+          <button type="button" class="hotspot ${h.n === activeSpot ? 'active' : ''}"
+            style="left:${h.x}%; top:${h.y}%;" data-spot="${h.n}" title="${h.title}"
+            aria-label="Hotspot ${h.n}: ${h.title}">${h.n}</button>
+        `).join('');
+        hotspotLayer.querySelectorAll('.hotspot').forEach(btn => {
+          btn.addEventListener('click', () => selectSpot(Number(btn.dataset.spot)));
+          btn.addEventListener('mouseenter', () => selectSpot(Number(btn.dataset.spot)));
+        });
+      } else {
+        hotspotLayer.innerHTML = '';
+      }
+
+      // Callout cards
+      calloutList.innerHTML = s.hotspots.map(h => `
+        <button type="button" class="callout ${h.n === activeSpot ? 'active' : ''}" data-spot="${h.n}">
+          <div class="callout-top">
+            <span class="callout-badge">${h.n}</span>
+            <span class="callout-title">${h.title}</span>
+          </div>
+          <div class="callout-body">${h.body}</div>
+        </button>
+      `).join('');
+      calloutList.querySelectorAll('.callout').forEach(btn => {
+        btn.addEventListener('click', () => selectSpot(Number(btn.dataset.spot)));
+        btn.addEventListener('mouseenter', () => selectSpot(Number(btn.dataset.spot)));
+      });
+
+      prevBtn.disabled = curStep === 0;
+      nextBtn.textContent = curStep === STEPS.length - 1 ? 'Start Over ↺' : 'Next →';
+      history.replaceState(null, '', '#' + s.id);
+    }
+
+    function selectSpot(n) {
+      if (activeSpot === n) return;
+      activeSpot = n;
+      hotspotLayer.querySelectorAll('.hotspot').forEach(el => {
+        el.classList.toggle('active', Number(el.dataset.spot) === n);
+      });
+      calloutList.querySelectorAll('.callout').forEach(el => {
+        el.classList.toggle('active', Number(el.dataset.spot) === n);
+      });
+    }
+
+    function goTo(idx) {
+      curStep = (idx + STEPS.length) % STEPS.length;
+      curVariant = 0;
+      activeSpot = 1;
+      render();
+    }
+
+    prevBtn.addEventListener('click', () => { if (curStep > 0) goTo(curStep - 1); });
+    nextBtn.addEventListener('click', () => goTo(curStep + 1));
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+      if (e.key === 'ArrowRight') { e.preventDefault(); goTo(curStep + 1); }
+      else if (e.key === 'ArrowLeft' && curStep > 0) { e.preventDefault(); goTo(curStep - 1); }
+      else if (/^[1-7]$/.test(e.key)) { goTo(Number(e.key) - 1); }
+    });
+
+    // Support direct hash links like tour.html#room
+    const initialHash = location.hash.replace('#', '');
+    const foundIdx = STEPS.findIndex(s => s.id === initialHash);
+    if (foundIdx >= 0) curStep = foundIdx;
+    render();
+  </script>
+</body>
+</html>

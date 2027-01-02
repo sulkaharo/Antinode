@@ -31,10 +31,10 @@ PAGES = {
                          "hardware.html"),
     "toslink-parts": ("TOSLINK Parts List", "What to buy for the Antinode optical input.", "hardware.html"),
 }
-MENU = [("index.html", "Overview"), ("user-guide.html", "User Guide"), ("hardware.html", "Hardware"),
-        ("algorithm.html", "Algorithm"), (REPO, "GitHub")]
-HAND_WRITTEN = ("index", "algorithm")
-TITLES = {**{k: v[0] for k, v in PAGES.items()}, "algorithm": "Algorithm Reference"}
+MENU = [("index.html", "Overview"), ("tour.html", "Tour"), ("user-guide.html", "User Guide"),
+        ("hardware.html", "Hardware"), ("algorithm.html", "Algorithm"), (REPO, "GitHub")]
+HAND_WRITTEN = ("index", "tour", "algorithm")
+TITLES = {**{k: v[0] for k, v in PAGES.items()}, "algorithm": "Algorithm Reference", "tour": "Interactive Tour"}
 
 
 def fingerprint(name):

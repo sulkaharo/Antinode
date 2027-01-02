@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Made by scripts/gen-site.py from docs/user-guide.md. Edit that file. fingerprint:78a80776a7a2b088 -->
+<!-- Made by scripts/gen-site.py from docs/user-guide.md. Edit that file. fingerprint:03dc180420bd7c11 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -25,6 +25,7 @@
       </a>
       <div class="nav-links">
         <a href="index.html">Overview</a>
+        <a href="tour.html">Tour</a>
         <a class="active" href="user-guide.html">User Guide</a>
         <a href="hardware.html">Hardware</a>
         <a href="algorithm.html">Algorithm</a>
@@ -43,6 +44,7 @@
       <a href="#5-daily-listening-playback">5. Daily Listening (<code>Playback</code>)</a>
       <a href="#6-using-the-7-inch-touch-screen">6. Using the 7-Inch Touch Screen</a>
       <a href="#7-optional-mac--windows-apps--quick-troubleshooting">7. Optional Mac &amp; Windows Apps + Quick Troubleshooting</a>
+      <a href="#8-using-an-ai-agent-with-antinode-mcp">8. Using an AI Agent with Antinode (MCP)</a>
     </nav>
     <article class="guide">
 <p>A practical, step-by-step manual for building the Raspberry Pi appliance, wiring your speakers and channels, measuring your room with a calibrated microphone, generating correction profiles, and using the Studio UI and 7-inch touch screen day to day.</p>
@@ -172,6 +174,21 @@ For the DSP math and psychoacoustic details see <a href="algorithm.html">Algorit
 <li><strong>What you can do</strong>: concrete advice on what room placement/treatment can fix vs. what DSP correction will handle.</li>
 </ul></li>
 </ul>
+<h3 id="visualising-acoustic-treatment-spots-room-tab">Visualising Acoustic Treatment Spots (<code>Room</code> tab)</h3>
+<p><a class="shot" href="screens/ui-room.png"><img src="screens/ui-room.png" alt="Antinode Room — Interactive Acoustic Planner &amp; Reflection Visualizer" /></a></p>
+<p>Open the <strong>Room</strong> tab to map your measured findings onto a 2D floor plan of your room:</p>
+<ol type="1">
+<li><strong>Pick a profile or measurement</strong>: Antinode automatically loads that profile’s speaker set (<code>FL</code>, <code>FR</code>, <code>C</code>, <code>LFE</code>/<code>SUB</code>, <code>RL</code>, <code>RR</code>, <code>SL</code>, <code>SR</code>) and matches its impulse responses.</li>
+<li><strong>Enter your room dimensions (<code>cm</code> or <code>in</code>)</strong>: Type <code>Width × Depth × Ceiling</code>, or drag walls and corners directly (check <strong>Custom shape</strong> for L-shaped or irregular rooms, and click any wall to mark windows, doors, or open archways).</li>
+<li><strong>Place speakers, <code>MIC 1</code>, and furniture</strong>: Drag pieces on the floor plan or select any item to nudge it with <strong>Arrow keys</strong> (<code>Shift + Arrow</code> for 10× steps) or type exact distances from the nearest two walls. Add sofas, rugs, coffee tables, bookshelves, fireplaces/columns, or custom boxes/cylinders from <strong><code>+ Add Piece</code></strong>.</li>
+<li><strong>Inspect where dampening helps most</strong>:
+<ul>
+<li><strong>Reflections</strong>: Draws the exact speaker → wall/object → <code>MIC 1</code> bounce rays matched against your measured impulse-response peaks (with fit accuracy in cm).</li>
+<li><strong>Bass Modes</strong>: Overlays a 2D pressure heatmap inside your room shape (bending around floor-to-ceiling obstacles like fireplaces/columns) matched to measured modal peaks and decay.</li>
+<li><strong>Measured Ellipses</strong>: Draws constant-delay ellipses from the measurement to visually verify wall and speaker placement.</li>
+</ul></li>
+<li><strong>Track physical improvements with versioned measurements</strong>: After hanging panels or moving speakers, save a new capture in <strong>Calibrate</strong> as <strong>New revision of…</strong> (<code>v2</code>, <code>v3</code>…) with a short note. Existing profiles stay safely pinned to the measurement that built them (with a 1-click <strong>Redesign</strong> prompt when you’re ready), and in the <strong>Room</strong> tab you can select <strong><code>Compare</code></strong> to see before/after dB and decay deltas and green <strong><code>✓</code></strong> badges on resolved hotspots.</li>
+</ol>
 <hr />
 <h2 id="4-generating--auto-tuning-a-correction-profile-calibrate--generate">4. Generating &amp; Auto-Tuning a Correction Profile (<code>Calibrate → Generate</code>)</h2>
 <ol type="1">
@@ -267,6 +284,14 @@ For the DSP math and psychoacoustic details see <a href="algorithm.html">Algorit
 <pre class="bash"><code>journalctl -u antinode-remote -f     # audio engine, routing, web UI
 journalctl -u antinode-display -f    # 7-inch touch screen renderer</code></pre></li>
 </ul>
+<hr />
+<h2 id="8-using-an-ai-agent-with-antinode-mcp">8. Using an AI Agent with Antinode (MCP)</h2>
+<p>Antinode includes a built-in, strictly <strong>read-only</strong> Model Context Protocol (MCP) server so you can point an AI assistant at your system to explain metrics, troubleshoot routing or signal-path issues, review measurements, and guide you through the Studio UI without any risk of playing loud sweeps or altering live playback.</p>
+<ul>
+<li><strong>Streamable HTTP</strong>: connect your MCP client to <code>http://antinode.local:8080/mcp</code> (Raspberry Pi appliance) or <code>http://127.0.0.1:8765/mcp</code> (local Studio app).</li>
+<li><strong>Stdio</strong>: run <code>corrector mcp --target antinode.local:8080</code> (or <code>corrector mcp</code> for local use).</li>
+</ul>
+<p>See the project mcp for the full list of tools, navigation guides, and client config examples.</p>
 
     </article>
 

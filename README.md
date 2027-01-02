@@ -39,6 +39,7 @@ extractor** feeding the ADC ("analog direct"), and an optional USB volume knob. 
 correction around the clock at **16 ms end-to-end latency**, resumes on boot, and is controlled
 from any browser at `http://antinode.local`.
 
+- **[Interactive Visual Tour](https://antinode.sulka.net/tour.html)** — click-through walkthrough of every screen in Antinode (Setup patchbay, Calibrate, Room acoustic planner, Playback, and the 60 fps Pi touch screen).
 - **[User Guide](docs/user-guide.md)** — step-by-step manual: assembling the Pi, 1-line install, channel patchbay setup, USB mic measurement, profile generation, and using the touch screen.
 - **[Hardware Guide](docs/hardware.md)** — full bill of materials, wiring, boot config, and optional TOSLINK/Pico optical input.
 - **[Algorithm Guide](docs/algorithm.md)** — DSP math, psychoacoustic regularisation, modal damping, and phase alignment.
