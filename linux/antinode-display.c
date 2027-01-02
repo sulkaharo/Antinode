@@ -1375,14 +1375,14 @@ static void mode_bridge(const feed_snapshot *s)
     /* Three columns, and each text stays in its own: 24..464 the source, 480..800 the profile, the
      * volume on the right. `why` is a sentence of up to 200 characters. On one line it ran 1000 px
      * and was printed straight under the middle column. */
-    const float LW = 440, CW = 320;
+    const float COL_L = 440, CW = 320;
     gfx_font *big[] = { B34, B26, B20 }, *mid[] = { B34, B26, B20, B16 };
     char buf[256];
     snprintf(buf, sizeof buf, "%s", s->source[0] ? s->source : "not playing");
-    gfx_font *f = font_fit(big, 3, buf, LW);
-    if (gfx_text_w(f, buf) > LW) ellipsize(f, buf, LW);
+    gfx_font *f = font_fit(big, 3, buf, COL_L);
+    if (gfx_text_w(f, buf) > COL_L) ellipsize(f, buf, COL_L);
     gfx_text(f, 24, MY + MH + 100, buf, C_TEXT);
-    text_wrapped(F16, 24, MY + MH + 130, LW, 20, 3, s->why, C_MUTED);
+    text_wrapped(F16, 24, MY + MH + 130, COL_L, 20, 3, s->why, C_MUTED);
     snprintf(buf, sizeof buf, "%s", s->profile[0] ? s->profile : "-");
     f = font_fit(mid, 4, buf, CW);
     if (gfx_text_w(f, buf) > CW) ellipsize(f, buf, CW);
