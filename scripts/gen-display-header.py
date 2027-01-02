@@ -45,6 +45,8 @@ SCALARS = [
     ("AND_GON_INIT", "GON_INIT", "double"),
     ("AND_GON_RELEASE_S", "GON_RELEASE_S", "double"),
     ("AND_GON_FRAMES", "GON_FRAMES", "int"),
+    ("AND_GON_GAMMA", "GON_GAMMA", "double"),
+    ("AND_GON_TRAILS", "GON_TRAILS", "int"),
     ("AND_GON_POLARITY", "GON_POLARITY_DB", "double"),
     ("AND_GON_WIDE", "GON_WIDE", "double"),
     ("AND_GON_MONO", "GON_MONO", "double"),

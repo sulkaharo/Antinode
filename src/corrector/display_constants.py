@@ -128,6 +128,15 @@ GON_RELEASE_S = 6.0
 #: material that the figure fills in solid whatever the signal is.
 GON_FRAMES = 512
 
+#: Perceptual radial compression exponent (`r_disp = (r / lim)^GON_GAMMA`). A linear vectorscope
+#: axis pins on transients (12-18 dB crest factor) and shrinks the stereo body and ambience into
+#: the middle 15-25% of the circle; `0.55` lifts quiet stereo width while keeping exact phase angle.
+GON_GAMMA = 0.55
+
+#: Number of recent frames kept in the goniometer's fading phosphor persistence trail (~200 ms at
+#: 30 Hz), giving the continuous stereo cloud of a studio vectorscope.
+GON_TRAILS = 6
+
 #: Correlation below this is a polarity error worth calling out by name; above the second, the
 #: programme is mono.
 GON_POLARITY_DB = -0.2

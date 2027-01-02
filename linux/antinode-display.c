@@ -124,6 +124,9 @@ static struct {
     double spg_frac;
     float gon_lim;
     double gon_quiet_since;
+    float gon_trail[AND_GON_TRAILS][FEED_GON * 2];
+    int gon_trail_head, gon_trail_n;
+    double gon_trail_next;
     float vu_in, vu_out;                /* needle positions, time-constant smoothed */
     float ylo, yhi;                     /* the live spectrum's expand-only range */
     char state_path[512];
@@ -1182,11 +1185,22 @@ static void panel_gonio(const feed_snapshot *s, float x, float y, float w, float
 {
     gfx_rect(x, y, w, h, C_PLOT);
     gfx_rrect_line(x, y, w, h, 0, 1.0f, C_BORDER);
-    float cx = x + w / 2, cy = y + h / 2, rad = fminf(w, h) / 2 - 12;
-    gfx_line(cx, y + 6, cx, y + h - 6, 1.0f, C_ZERO);
-    gfx_line(x + 6, cy, x + w - 6, cy, 1.0f, C_ZERO);
+    float cx = x + w / 2, cy = y + h / 2, rad = fminf(w, h) / 2 - 14;
+    /* Circular studio graticule + Mid/Side crosshairs + 45-degree L / R diagonal axes. */
+    const float TWO_PI = 6.2831853f;
+    gfx_arc(cx, cy, rad, 0.0f, TWO_PI, 1.0f, C_BORDER_SOFT);
+    gfx_arc(cx, cy, rad * 0.5f, 0.0f, TWO_PI, 1.0f, alpha(C_BORDER_SOFT, 0.65f));
+    gfx_line(cx, cy - rad, cx, cy + rad, 1.0f, C_ZERO);
+    gfx_line(cx - rad, cy, cx + rad, cy, 1.0f, C_ZERO);
+    float diag = rad * 0.70710678f;
+    gfx_line(cx - diag, cy - diag, cx + diag, cy + diag, 1.0f, alpha(C_ZERO, 0.65f));
+    gfx_line(cx + diag, cy - diag, cx - diag, cy + diag, 1.0f, alpha(C_ZERO, 0.65f));
+    gfx_text_mid(F13, cx - diag - 10, cy - diag - 2, "L", C_MUTED);
+    gfx_text_mid(F13, cx + diag + 10, cy - diag - 2, "R", C_MUTED);
+
     sigstate k = signal_state(s);
     if (!s->have_stereo || k != SIG_LIVE) {
+        S.gon_trail_n = 0;
         /* Silence in a vectorscope is a POINT at the origin, not an empty box. It is the honest
          * figure and it keeps the panel distinguishable from a frozen one. */
         if (k == SIG_SILENT) gfx_circle(cx, cy, 3.0f, alpha(C_CORR, 0.6f));
@@ -1197,24 +1211,16 @@ static void panel_gonio(const feed_snapshot *s, float x, float y, float w, float
     static float pts[FEED_GON * 2];
     float peak = 1e-4f;
     for (int i = 0; i < FEED_GON; i++) {
-        float m = (s->l[i] + s->r[i]) * 0.70710678f, sd = (s->l[i] - s->r[i]) * 0.70710678f;
-        if (fabsf(m) > peak) peak = fabsf(m);
-        if (fabsf(sd) > peak) peak = fabsf(sd);
+        float m = (s->l[i] + s->r[i]) * 0.70710678f;
+        float sd = (s->r[i] - s->l[i]) * 0.70710678f;
+        float r = hypotf(sd, m);
+        if (r > peak) peak = r;
     }
     /* Quantised, and expand-ONCE-then-release. A decaying peak hold was the desktop's earlier
      * attempt and still tracked the music, because peaks arrive every few frames and anything
      * that follows them at all keeps breathing. So: expand at once, and come back down only in
      * whole octaves, and only after the programme has stayed two octaves inside the axis for
-     * AND_GON_RELEASE_S.
-     *
-     * The desktop needs no release because it RESETS when playback stops and a laptop app gets
-     * closed. This panel is never closed and its source never stops, so one loud passage pinned
-     * the axis at full scale for good: measured with the programme at -61 dBFS peak, the figure
-     * was 0.1% of the radius. Reported, exactly, as "a tiny dot in the middle".
-     *
-     * Two octaves of hysteresis rather than one is what stops it oscillating: releasing needs
-     * peak < lim/4, and after the step peak < newlim/2, so stepping again needs a genuinely
-     * quieter programme. The figure settles between a quarter and a half of the radius. */
+     * AND_GON_RELEASE_S. */
     while (peak > S.gon_lim) S.gon_lim *= 2.0f;
     double tnow = now_s();
     if (peak * 4.0f < S.gon_lim && S.gon_lim > (float)AND_GON_INIT) {
@@ -1228,12 +1234,50 @@ static void panel_gonio(const feed_snapshot *s, float x, float y, float w, float
         S.gon_quiet_since = 0.0;
     }
     float lim = fminf(S.gon_lim, (float)AND_GON_MAX);
+
+    /* Normalise with perceptual radial compression (r_disp = (r/lim)^gamma) preserving exact
+     * phase angle: mono stays vertical (M), pure Left sits on -45 deg (L), pure Right on +45 deg
+     * (R), and quiet stereo ambience fills the circle instead of collapsing to a center speck. */
+    float norm[FEED_GON * 2];
+    const float gamma = (float)AND_GON_GAMMA;
     for (int i = 0; i < FEED_GON; i++) {
-        float m = (s->l[i] + s->r[i]) * 0.70710678f, sd = (s->l[i] - s->r[i]) * 0.70710678f;
-        pts[2 * i] = cx + sd / lim * rad;
-        pts[2 * i + 1] = cy - m / lim * rad;
+        float m = (s->l[i] + s->r[i]) * 0.70710678f;
+        float sd = (s->r[i] - s->l[i]) * 0.70710678f;
+        float r = hypotf(sd, m);
+        if (r > 1e-6f) {
+            float rn = fminf(r / lim, 1.0f);
+            float rd = powf(rn, gamma);
+            norm[2 * i] = (sd / r) * rd;
+            norm[2 * i + 1] = -(m / r) * rd;
+        } else {
+            norm[2 * i] = 0.0f;
+            norm[2 * i + 1] = 0.0f;
+        }
     }
-    gfx_polyline(pts, FEED_GON, 1.2f, alpha(C_CORR, 0.55f));
+
+    /* Advance phosphor persistence ring at ~30 Hz (matching live stream rate). */
+    if (S.gon_trail_n == 0 || tnow >= S.gon_trail_next) {
+        memcpy(S.gon_trail[S.gon_trail_head], norm, sizeof(norm));
+        S.gon_trail_head = (S.gon_trail_head + 1) % AND_GON_TRAILS;
+        if (S.gon_trail_n < AND_GON_TRAILS) S.gon_trail_n++;
+        S.gon_trail_next = tnow + 0.033;
+    }
+
+    /* Draw oldest -> newest trails with smooth phosphor decay. */
+    int n = S.gon_trail_n;
+    int oldest = (S.gon_trail_head - n + AND_GON_TRAILS) % AND_GON_TRAILS;
+    for (int t = 0; t < n; t++) {
+        int slot = (oldest + t) % AND_GON_TRAILS;
+        float age = (n > 1) ? (float)t / (float)(n - 1) : 1.0f; /* 0 = oldest, 1 = newest */
+        const float *src = S.gon_trail[slot];
+        for (int i = 0; i < FEED_GON; i++) {
+            pts[2 * i] = cx + src[2 * i] * rad;
+            pts[2 * i + 1] = cy + src[2 * i + 1] * rad;
+        }
+        float a = 0.08f + 0.68f * age * age;
+        float lw = 1.0f + 0.45f * age;
+        gfx_polyline(pts, FEED_GON, lw, alpha(age > 0.7f ? C_CORR : C_ACCENT, a));
+    }
 }
 
 static double correlation(const feed_snapshot *s)

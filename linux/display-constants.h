@@ -26,6 +26,8 @@
 #define AND_GON_INIT ((double)0.03)
 #define AND_GON_RELEASE_S ((double)6.0)
 #define AND_GON_FRAMES ((int)512)
+#define AND_GON_GAMMA ((double)0.55)
+#define AND_GON_TRAILS ((int)6)
 #define AND_GON_POLARITY ((double)-0.2)
 #define AND_GON_WIDE ((double)0.2)
 #define AND_GON_MONO ((double)0.98)

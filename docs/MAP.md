@@ -142,7 +142,7 @@ Find the Antinode playback host on the local network.
 
 `resolve`, `describe`, `lan_ip`, `local_addresses`, `broadcast_probe`, `find_agents`, `serve_probes`
 
-### `display_constants.py` (317 lines)
+### `display_constants.py` (326 lines)
 
 Every number two live views of the same audio must agree on. **This is the only copy.**
 
