@@ -157,6 +157,7 @@ type DragState =
   | { type: 'object'; id: string; ox: number; oy: number }
   | { type: 'vertex'; index: number }
   | { type: 'wall'; edge: number; startMouse: [number, number]; startPoly: Array<[number, number]> }
+  | { type: 'opening'; edge: number; openingId: string; startOffset: number; startProj: number }
   | null
 
 const PRESET_LIST: Array<{ kind: string; name: string; desc: string; shape: 'rect' | 'circle' }> = [
@@ -230,9 +231,24 @@ export function RoomView({ state }: { state: AppState | null }) {
 
   const svgRef = useRef<SVGSVGElement | null>(null)
   const dragRef = useRef<DragState>(null)
+  const dragStartRoomRef = useRef<RoomModel | null>(null)
+  const undoStackRef = useRef<RoomModel[]>([])
+  const redoStackRef = useRef<RoomModel[]>([])
   const saveTimerRef = useRef<number | null>(null)
   const saveSeqRef = useRef<number>(0)
   const latestRoomRef = useRef<RoomModel | null>(null)
+
+  const pushUndoSnapshot = useCallback((snap: RoomModel | null) => {
+    if (!snap) return
+    const cloned: RoomModel = JSON.parse(JSON.stringify(snap))
+    const stack = undoStackRef.current
+    if (stack.length > 0 && JSON.stringify(stack[stack.length - 1]) === JSON.stringify(cloned)) {
+      return
+    }
+    stack.push(cloned)
+    if (stack.length > 50) stack.shift()
+    redoStackRef.current = []
+  }, [])
 
   const syncQuickInputs = useCallback((r: RoomModel) => {
     const b = polyBounds(r.polygon)
@@ -270,7 +286,10 @@ export function RoomView({ state }: { state: AppState | null }) {
   }, [loadRoom, hostKey])
 
   const commitRoom = useCallback(
-    (next: RoomModel, immediate = false) => {
+    (next: RoomModel, immediate = false, skipHistory = false) => {
+      if (!skipHistory && latestRoomRef.current) {
+        pushUndoSnapshot(latestRoomRef.current)
+      }
       setRoom(next)
       latestRoomRef.current = next
       syncQuickInputs(next)
@@ -306,8 +325,38 @@ export function RoomView({ state }: { state: AppState | null }) {
         saveTimerRef.current = window.setTimeout(doSave, 180)
       }
     },
-    [selectedProfile, selectedMeasurement, compareMeasurement, syncQuickInputs]
+    [selectedProfile, selectedMeasurement, compareMeasurement, syncQuickInputs, pushUndoSnapshot]
   )
+
+  // Global Cmd/Ctrl+Z (Undo) and Shift+Cmd/Ctrl+Z / Ctrl+Y (Redo)
+  useEffect(() => {
+    const onUndoKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      const mod = e.metaKey || e.ctrlKey
+      if (!mod) return
+      const k = e.key.toLowerCase()
+      if (k === 'z' && !e.shiftKey) {
+        const prev = undoStackRef.current.pop()
+        if (!prev) return
+        e.preventDefault()
+        if (latestRoomRef.current) {
+          redoStackRef.current.push(JSON.parse(JSON.stringify(latestRoomRef.current)))
+        }
+        commitRoom(prev, true, true)
+      } else if ((k === 'z' && e.shiftKey) || (k === 'y' && e.ctrlKey)) {
+        const next = redoStackRef.current.pop()
+        if (!next) return
+        e.preventDefault()
+        if (latestRoomRef.current) {
+          undoStackRef.current.push(JSON.parse(JSON.stringify(latestRoomRef.current)))
+        }
+        commitRoom(next, true, true)
+      }
+    }
+    window.addEventListener('keydown', onUndoKey)
+    return () => window.removeEventListener('keydown', onUndoKey)
+  }, [commitRoom])
 
   // Switch profile or measurement
   const handleSourceChange = async (val: string) => {
@@ -447,6 +496,7 @@ export function RoomView({ state }: { state: AppState | null }) {
           latestRoomRef.current = next
         }
       } else if (drag.type === 'wall') {
+        ++saveSeqRef.current
         const poly = drag.startPoly.map((p) => [...p] as [number, number])
         const { nx, ny } = edgeGeom(drag.startPoly, drag.edge)
         const dx = wx - drag.startMouse[0]
@@ -459,6 +509,26 @@ export function RoomView({ state }: { state: AppState | null }) {
         const next: RoomModel = { ...cur, polygon: poly }
         setRoom(next)
         latestRoomRef.current = next
+      } else if (drag.type === 'opening') {
+        ++saveSeqRef.current
+        const { a, len, tx, ty } = edgeGeom(cur.polygon, drag.edge)
+        const curProj = (wx - a[0]) * tx + (wy - a[1]) * ty
+        const delta = curProj - drag.startProj
+        const nextWalls = cur.walls.map((w) => {
+          if (w.edge !== drag.edge) return w
+          return {
+            ...w,
+            openings: w.openings.map((op) => {
+              if (op.id !== drag.openingId) return op
+              const maxOff = Math.max(0, len - op.width_m)
+              const clamped = Math.max(0, Math.min(maxOff, snapM(drag.startOffset + delta, unit)))
+              return { ...op, offset_m: Math.round(clamped * 1000) / 1000 }
+            }),
+          }
+        })
+        const next: RoomModel = { ...cur, walls: nextWalls }
+        setRoom(next)
+        latestRoomRef.current = next
       }
     },
     [clientToWorld, customShape]
@@ -467,10 +537,15 @@ export function RoomView({ state }: { state: AppState | null }) {
   const handlePointerUp = useCallback(() => {
     if (!dragRef.current) return
     dragRef.current = null
+    const startSnap = dragStartRoomRef.current
+    dragStartRoomRef.current = null
     if (latestRoomRef.current) {
-      commitRoom(latestRoomRef.current, true)
+      if (startSnap && JSON.stringify(startSnap) !== JSON.stringify(latestRoomRef.current)) {
+        pushUndoSnapshot(startSnap)
+        commitRoom(latestRoomRef.current, true, true)
+      }
     }
-  }, [commitRoom])
+  }, [commitRoom, pushUndoSnapshot])
 
   // Apply quick rectangular W x D x Ceiling
   const applyQuickRect = (wStr: string, dStr: string, cStr: string) => {
@@ -1165,6 +1240,9 @@ export function RoomView({ state }: { state: AppState | null }) {
                         className="cursor-move"
                         onPointerDown={(e) => {
                           e.stopPropagation()
+                          dragStartRoomRef.current = latestRoomRef.current
+                            ? JSON.parse(JSON.stringify(latestRoomRef.current))
+                            : null
                           const [wx, wy] = clientToWorld(e.clientX, e.clientY)
                           setSelection({ type: 'object', id: ob.id })
                           dragRef.current = { type: 'object', id: ob.id, ox: wx - ob.x, oy: wy - ob.y }
@@ -1226,6 +1304,9 @@ export function RoomView({ state }: { state: AppState | null }) {
                         className="cursor-grab"
                         onPointerDown={(e) => {
                           e.stopPropagation()
+                          dragStartRoomRef.current = latestRoomRef.current
+                            ? JSON.parse(JSON.stringify(latestRoomRef.current))
+                            : null
                           setSelection({ type: 'wall', edge: ei })
                           dragRef.current = {
                             type: 'wall',
@@ -1247,7 +1328,7 @@ export function RoomView({ state }: { state: AppState | null }) {
                         strokeLinecap="round"
                         pointerEvents="none"
                       />
-                      {/* Openings along this wall */}
+                      {/* Openings along this wall (draggable along wall without moving wall) */}
                       {(wMeta?.openings || []).map((op) => {
                         const s0 = Math.min(len, Math.max(0, op.offset_m))
                         const s1 = Math.min(len, s0 + op.width_m)
@@ -1256,19 +1337,51 @@ export function RoomView({ state }: { state: AppState | null }) {
                         const ox2 = (a[0] + s1 * tx) * S
                         const oy2 = (a[1] + s1 * ty) * S
                         const opCol =
-                          op.type === 'window' ? '#60A5FA' : op.type === 'door' ? '#E5A93C' : '#090A0D'
+                          op.type === 'window' ? '#60A5FA' : op.type === 'door' ? '#E5A93C' : '#94A3B8'
                         return (
-                          <line
-                            key={op.id}
-                            x1={ox1}
-                            y1={oy1}
-                            x2={ox2}
-                            y2={oy2}
-                            stroke={opCol}
-                            strokeWidth="9"
-                            strokeDasharray={op.type === 'open' ? '8 8' : undefined}
-                            pointerEvents="none"
-                          />
+                          <g key={op.id}>
+                            <line
+                              x1={ox1}
+                              y1={oy1}
+                              x2={ox2}
+                              y2={oy2}
+                              stroke="transparent"
+                              strokeWidth="26"
+                              className="cursor-grab"
+                              onPointerDown={(e) => {
+                                e.stopPropagation()
+                                dragStartRoomRef.current = latestRoomRef.current
+                                  ? JSON.parse(JSON.stringify(latestRoomRef.current))
+                                  : null
+                                setSelection({ type: 'wall', edge: ei })
+                                const [wx, wy] = clientToWorld(e.clientX, e.clientY)
+                                const startProj = (wx - a[0]) * tx + (wy - a[1]) * ty
+                                dragRef.current = {
+                                  type: 'opening',
+                                  edge: ei,
+                                  openingId: op.id,
+                                  startOffset: op.offset_m,
+                                  startProj,
+                                }
+                              }}
+                            />
+                            <line
+                              x1={ox1}
+                              y1={oy1}
+                              x2={ox2}
+                              y2={oy2}
+                              stroke={op.type === 'open' ? '#090A0D' : opCol}
+                              strokeWidth={isSel ? 11 : 9}
+                              strokeDasharray={op.type === 'open' ? '8 8' : undefined}
+                              pointerEvents="none"
+                            />
+                            {isSel && (
+                              <>
+                                <circle cx={ox1} cy={oy1} r="4.5" fill={opCol} pointerEvents="none" />
+                                <circle cx={ox2} cy={oy2} r="4.5" fill={opCol} pointerEvents="none" />
+                              </>
+                            )}
+                          </g>
                         )
                       })}
                       {/* Midpoint split button when wall is selected and Custom shape is enabled */}
@@ -1354,6 +1467,9 @@ export function RoomView({ state }: { state: AppState | null }) {
                         className="cursor-move"
                         onPointerDown={(e) => {
                           e.stopPropagation()
+                          dragStartRoomRef.current = latestRoomRef.current
+                            ? JSON.parse(JSON.stringify(latestRoomRef.current))
+                            : null
                           const [wx, wy] = clientToWorld(e.clientX, e.clientY)
                           setSelection({ type: 'object', id: ob.id })
                           dragRef.current = { type: 'object', id: ob.id, ox: wx - ob.x, oy: wy - ob.y }
@@ -1565,6 +1681,9 @@ export function RoomView({ state }: { state: AppState | null }) {
                     className="cursor-move"
                     onPointerDown={(e) => {
                       e.stopPropagation()
+                      dragStartRoomRef.current = latestRoomRef.current
+                        ? JSON.parse(JSON.stringify(latestRoomRef.current))
+                        : null
                       dragRef.current = { type: 'vertex', index: idx }
                     }}
                     onContextMenu={(e) => {
@@ -1615,6 +1734,9 @@ export function RoomView({ state }: { state: AppState | null }) {
                   className="cursor-move"
                   onPointerDown={(e) => {
                     e.stopPropagation()
+                    dragStartRoomRef.current = latestRoomRef.current
+                      ? JSON.parse(JSON.stringify(latestRoomRef.current))
+                      : null
                     setSelection({ type: 'seat' })
                     dragRef.current = { type: 'seat' }
                   }}
@@ -1650,6 +1772,9 @@ export function RoomView({ state }: { state: AppState | null }) {
                       className="cursor-move"
                       onPointerDown={(e) => {
                         e.stopPropagation()
+                        dragStartRoomRef.current = latestRoomRef.current
+                          ? JSON.parse(JSON.stringify(latestRoomRef.current))
+                          : null
                         setSelection({ type: 'speaker', label: spk.label })
                         dragRef.current = { type: 'speaker', label: spk.label }
                       }}
