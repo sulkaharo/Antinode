@@ -88,7 +88,7 @@ def hello() -> dict:
             "profiles": len(store.list_profiles()), "capture": STATE.capture,
             "features": ["devices", "measure", "measure-jobs", "transport", "profiles",
                          "telemetry", "start", "config", "play-sweep",
-                         "measure-through-engines"]
+                         "measure-through-engines", "mcp"]
             + (["multi-device"] if _multi_device_ok() else [])}
 
 

@@ -277,6 +277,29 @@ def _keep_own_input(hw: dict):
 
 
 _WEB_BRIDGE_BOX: list = [None]
+_MCP_SERVER_BOX: list = [None]
+
+
+def _sources_payload() -> dict:
+    from . import feeder, hardware
+    from .remote_agent import sources_view
+    try:
+        cap = hardware.load().capture_device
+        decision, _held = feeder.pick_now(cap)
+        return sources_view(
+            decision, feeder.sources(cap), STATE.direct_capture or STATE.capture,
+            (PLAY.levels() or {}).get("capture_rms"))
+    except Exception as e:
+        return {"error": str(e), "sources": []}
+
+
+def _mcp_server():
+    m = _MCP_SERVER_BOX[0]
+    if m is None:
+        from .mcp_server import McpServer
+        m = McpServer(_web_bridge(), snapshot_fn=snapshot, sources_fn=_sources_payload)
+        _MCP_SERVER_BOX[0] = m
+    return m
 
 
 def _web_bridge():
@@ -342,10 +365,22 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", 0))
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
+    def _send_mcp(self, method: str, raw_body: bytes = b""):
+        status, payload, hdrs = _mcp_server().handle_http(method, raw_body, self.headers)
+        self.send_response(status)
+        for k, v in hdrs.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        if payload:
+            self.wfile.write(payload)
+
     def do_GET(self):
         from urllib.parse import parse_qs, urlparse
         parsed = urlparse(self.path)
         path = parsed.path
+        if path == "/mcp":
+            return self._send_mcp("GET")
         if path == "/remote":
             return self._send(200, PAGE.encode(), "text/html; charset=utf-8")
         if path == "/" or path.startswith("/assets/"):
@@ -488,16 +523,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/agent/sources":
             # What is playing and why. The "why" is the point: a source change is audible, so
             # "the music switched" needs to be answerable without reading a log.
-            from . import feeder, hardware
-            from .remote_agent import sources_view
-            try:
-                cap = hardware.load().capture_device
-                decision, _held = feeder.pick_now(cap)
-                return self._send(200, sources_view(
-                    decision, feeder.sources(cap), STATE.direct_capture or STATE.capture,
-                    (PLAY.levels() or {}).get("capture_rms")))
-            except Exception as e:
-                return self._send(200, {"error": str(e), "sources": []})
+            return self._send(200, _sources_payload())
         if path == "/agent/bluetooth":
             from . import bluetooth as bt
             if not bt.available():
@@ -616,6 +642,10 @@ class Handler(BaseHTTPRequestHandler):
             if ohost and hhost and ohost != hhost:
                 return self._send(403, {"error": "cross-origin POST refused"})
         path = self.path.split("?")[0]
+        if path == "/mcp":
+            n = int(self.headers.get("Content-Length", 0))
+            raw = self.rfile.read(n) if n > 0 else b""
+            return self._send_mcp("POST", raw)
         # Profile upload carries raw zip bytes, not JSON — handle before _body().
         if path == "/api/upload_profile":
             try:
@@ -950,6 +980,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "volume": STATE.volume_db})
         except Exception as e:
             return self._send(500, {"error": str(e)})
+        return self._send(404, {"error": "not found"})
+
+    def do_DELETE(self):
+        path = self.path.split("?")[0]
+        if path == "/mcp":
+            return self._send_mcp("DELETE")
         return self._send(404, {"error": "not found"})
 
 

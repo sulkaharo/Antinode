@@ -270,6 +270,11 @@ def _cmd_play(args) -> None:
         rt.stop()
 
 
+def _cmd_mcp(args) -> None:
+    from .mcp_server import serve_stdio
+    serve_stdio(target=args.target)
+
+
 from . import loudness as _loud  # noqa: E402
 
 
@@ -422,6 +427,11 @@ def main(argv=None) -> None:
     p_gui.add_argument("--imgui", action="store_true",
                        help="launch the legacy Dear ImGui desktop UI (imgui-bundle)")
     p_gui.set_defaults(func=_cmd_gui)
+
+    p_mcp = sub.add_parser("mcp", help="run Antinode's read-only MCP server over stdio")
+    p_mcp.add_argument("--target", default=None,
+                       help="optional remote Antinode host (e.g. antinode.local:8080)")
+    p_mcp.set_defaults(func=_cmd_mcp)
 
     args = p.parse_args(argv)
     args.func(args)
