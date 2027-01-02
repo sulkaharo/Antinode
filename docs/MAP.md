@@ -18,7 +18,7 @@ Two rules that go with it:
 ## Do not read these whole
 
 * `web_app.py` -- 2552 lines
-* `room_model.py` -- 1571 lines
+* `room_model.py` -- 1643 lines
 * `remote.py` -- 1505 lines
 * `design.py` -- 1403 lines
 * `export.py` -- 1220 lines
@@ -370,7 +370,7 @@ Generate `docs/MAP.md`: what each module owns, and what it exports.
 
 `scan`, `render`, `generate`, `main`
 
-### `room_model.py` (1571 lines)
+### `room_model.py` (1643 lines)
 
 Room acoustic model — 2D floor plan + heights + furniture/obstacles matched against Antinode's impulse-response measurements to pinpoint the highes...
 

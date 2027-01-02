@@ -186,7 +186,7 @@ export interface RoomOpening {
 
 export interface RoomWallMeta {
   edge: number
-  material: 'hard' | 'window' | 'open' | 'absorptive'
+  material: 'hard' | 'drywall' | 'window' | 'open' | 'absorptive'
   openings: RoomOpening[]
 }
 

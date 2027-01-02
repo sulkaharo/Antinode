@@ -196,7 +196,7 @@ def normalize_room(raw: dict[str, Any] | None) -> dict[str, Any]:
             if not (0 <= ei < n_edges):
                 continue
             mat = str(w.get("material") or "hard").lower()
-            if mat not in ("hard", "window", "open", "absorptive"):
+            if mat not in ("hard", "drywall", "window", "open", "absorptive"):
                 mat = "hard"
             openings = []
             for op in (w.get("openings") or []):
@@ -751,20 +751,78 @@ def solve_room_modes_2d(
     if n_air < 9:
         return []
 
-    # Build symmetric negative Laplacian with natural Neumann boundary conditions
-    # (-∇² u = λ u) on active air cells.
+    # Map boundary faces to polygon edges for Robin impedance (wall stiffness):
+    #   hard/concrete/window -> alpha = 0.0 (rigid Neumann, full pressure antinode)
+    #   drywall/lightweight  -> alpha = 0.28 m^-1 (compliant partition, partial pressure relief)
+    #   open wall / archway  -> alpha = 1.20 m^-1 (pressure relieves into adjacent room)
+    walls_by_edge = {int(w["edge"]): w for w in (room.get("walls") or []) if "edge" in w}
+    edge_geoms = [_edge_geom(poly, ei) for ei in range(len(poly))]
+
+    def _boundary_alpha(fx: float, fy: float) -> float:
+        best_ei = -1
+        best_d = 1e9
+        best_proj = 0.0
+        for ei, (a, _b, length, t_hat, _n_hat) in enumerate(edge_geoms):
+            if length < 1e-6:
+                continue
+            proj = max(0.0, min(length, float((fx - a[0]) * t_hat[0] + (fy - a[1]) * t_hat[1])))
+            px = a[0] + proj * t_hat[0]
+            py = a[1] + proj * t_hat[1]
+            d2 = (fx - px) ** 2 + (fy - py) ** 2
+            if d2 < best_d:
+                best_d = d2
+                best_ei = ei
+                best_proj = proj
+        if best_ei < 0:
+            return 0.0
+        wmeta = walls_by_edge.get(best_ei)
+        if not wmeta:
+            return 0.0
+        mat = str(wmeta.get("material") or "hard")
+        if mat == "open":
+            return 1.20
+        for op in (wmeta.get("openings") or []):
+            if str(op.get("type") or "") == "open":
+                off = float(op.get("offset_m", 0.0))
+                ow = float(op.get("width_m", 0.0))
+                if off <= best_proj <= off + ow:
+                    return 1.20
+        if mat == "drywall":
+            return 0.28
+        return 0.0
+
+    # Build symmetric negative Laplacian (-∇² u = λ u) on active air cells with
+    # Robin impedance boundaries (∂u/∂n + α u = 0) on room walls and rigid Neumann
+    # boundaries on interior solid obstacles (columns/fireplaces).
     inv_hx2 = 1.0 / (hx * hx)
     inv_hy2 = 1.0 / (hy * hy)
     A = np.zeros((n_air, n_air), dtype=np.float64)
     for k, (iy, ix) in enumerate(active_cells):
+        cx = x0 + (ix + 0.5) * hx
+        cy = y0 + (iy + 0.5) * hy
         diag = 0.0
-        for diy, dix, weight in ((-1, 0, inv_hy2), (1, 0, inv_hy2), (0, -1, inv_hx2), (0, 1, inv_hx2)):
+        for diy, dix, weight, step in (
+            (-1, 0, inv_hy2, hy),
+            (1, 0, inv_hy2, hy),
+            (0, -1, inv_hx2, hx),
+            (0, 1, inv_hx2, hx),
+        ):
             jy, jx = iy + diy, ix + dix
-            if 0 <= jy < ny and 0 <= jx < nx:
+            if 0 <= jy < ny and 0 <= jx < nx and grid_idx[jy, jx] >= 0:
                 nb = grid_idx[jy, jx]
-                if nb >= 0:
-                    A[k, nb] = -weight
-                    diag += weight
+                A[k, nb] = -weight
+                diag += weight
+            else:
+                # Neighbor is outside polygon or inside a solid obstacle.
+                # Only apply wall admittance on outer room walls (not interior solids).
+                nx_pt = cx + dix * step
+                ny_pt = cy + diy * step
+                if not point_in_polygon(nx_pt, ny_pt, poly):
+                    fx = cx + 0.5 * dix * step
+                    fy = cy + 0.5 * diy * step
+                    alpha = _boundary_alpha(fx, fy)
+                    if alpha > 0.0:
+                        diag += alpha / step
         A[k, k] = diag
 
     # Dense symmetric eigh on <= ~450 cells is ~10-20 ms and 100% deterministic.
@@ -1313,6 +1371,20 @@ def analyze_room(
             score = 40.0
             sev = "minor"
 
+        drywall_walls = [
+            _wall_name(poly, int(w["edge"])).lower()
+            for w in (room.get("walls") or [])
+            if str(w.get("material") or "") == "drywall" and 0 <= int(w.get("edge", -1)) < len(poly)
+        ]
+        if drywall_walls:
+            dw_lbl = " / ".join(sorted(set(drywall_walls)))
+            bass_treat = (
+                f"Build a deep flush-mount cavity bass trap into the lightweight {dw_lbl} "
+                "(ideal spot without losing floor area) + floor-to-ceiling traps in rigid corners"
+            )
+        else:
+            bass_treat = "Floor-to-ceiling corner bass traps (superchunks ≥40 cm deep, or tuned membrane traps)"
+
         recs.append({
             "id": f"bass_corners_{int(lead_mode['freq_hz'])}",
             "category": "bass",
@@ -1320,8 +1392,8 @@ def analyze_room(
             "score": round(score, 1),
             "title": f"Room corners · {lead_mode['freq_hz']:.0f} Hz bass buildup",
             "proof": proof,
-            "treatment": "Floor-to-ceiling corner bass traps (superchunks ≥40 cm deep, or tuned membrane traps)",
-            "why_not_dsp": "Antinode EQ pulls the peak level down, but only corner bass trapping shortens the lingering modal decay.",
+            "treatment": bass_treat,
+            "why_not_dsp": "Antinode EQ pulls the peak level down, but only deep bass trapping shortens the lingering modal decay.",
             "zone": {
                 "kind": "corners",
                 "points": target_corners,

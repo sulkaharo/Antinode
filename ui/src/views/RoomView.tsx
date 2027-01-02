@@ -1283,6 +1283,8 @@ export function RoomView({ state }: { state: AppState | null }) {
                     ? '#E6BC78'
                     : mat === 'open'
                     ? '#3F4451'
+                    : mat === 'drywall'
+                    ? '#A8926E'
                     : mat === 'window'
                     ? '#60A5FA'
                     : mat === 'absorptive'
@@ -2434,7 +2436,8 @@ function WallInspector({
             }
             className="bg-[#0B0C0E] border border-[#262932] rounded px-2 py-1 text-xs text-[#ECEAE4]"
           >
-            <option value="hard">Hard wall (reflective)</option>
+            <option value="hard">Concrete / Hard wall (rigid)</option>
+            <option value="drywall">Lightweight / Drywall partition</option>
             <option value="window">Full glass / window</option>
             <option value="open">Open to adjacent room</option>
             <option value="absorptive">Already treated / heavy curtains</option>

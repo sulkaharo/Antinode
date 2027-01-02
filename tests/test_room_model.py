@@ -282,3 +282,29 @@ def test_measurement_revisions_and_before_after_comparison(tmp_path, monkeypatch
     assert comp["improved_count"] >= 1 or comp["resolved_count"] >= 1
     assert comp["avg_reflection_delta_db"] is None or comp["avg_reflection_delta_db"] < 0
 
+
+def test_drywall_and_open_walls_affect_bass_modes_and_advice():
+    # Rigid concrete box vs. same room with right wall (edge 1) as lightweight drywall
+    rigid = rm.default_room(4.5, 5.4, 2.6)
+    modes_rigid = rm.solve_room_modes_2d(rigid)
+
+    mixed = rm.default_room(4.5, 5.4, 2.6)
+    mixed["walls"] = [{"edge": 1, "material": "drywall", "openings": []}]
+    modes_mixed = rm.solve_room_modes_2d(mixed)
+
+    assert len(modes_rigid) >= 3 and len(modes_mixed) >= 3
+    # Robin impedance on the lightweight wall shifts modal frequencies and breaks L/R symmetry
+    # Check that pressure on the rigid left wall (ix=0) exceeds pressure on the compliant right wall (ix=nx-1)
+    # for the width mode (around ~38 Hz)
+    g = modes_mixed[1]["grid"]
+    arr = np.asarray(g["values"]).reshape(g["ny"], g["nx"])
+    left_p = float(np.mean(arr[:, 0]))
+    right_p = float(np.mean(arr[:, -1]))
+    assert left_p > right_p
+
+    # Recommendation should call out the lightweight partition wall for a flush-mount bass trap
+    res = rm.analyze_room(mixed, [{"ch": 0, "label": "FL", "role": "main"}])
+    bass_recs = [r for r in res["recommendations"] if r["category"] == "bass"]
+    assert bass_recs and "lightweight" in bass_recs[0]["treatment"].lower()
+
+
