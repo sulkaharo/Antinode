@@ -21,7 +21,7 @@ excited in the first place — rather than fitting a set of measured seats.
 
 | How room correction works (9 min explainer) | Appliance & visualiser demo |
 |---|---|
-| [![Why music sounds different in every room, and how Antinode corrects for yours](https://img.youtube.com/vi/9yl6jpDeHQQ/maxresdefault.jpg)](https://youtu.be/9yl6jpDeHQQ) | [![Antinode live surround and touch-screen demo](https://img.youtube.com/vi/7GB8WFSJS3A/maxresdefault.jpg)](https://youtu.be/7GB8WFSJS3A) |
+| [![Why music sounds different in every room, and how Antinode corrects for yours](https://img.youtube.com/vi/9yl6jpDeHQQ/maxresdefault.jpg)](https://youtu.be/9yl6jpDeHQQ) | [![Antinode live surround and touch-screen demo](https://img.youtube.com/vi/Z49sfZPtc1w/maxresdefault.jpg)](https://youtu.be/Z49sfZPtc1w) |
 | Standing waves, phase, booming bass, multi-seat measurement, and before/after listening from a real living room (headphones help). | The 7-inch touch screen and 3D room visualisers responding in real time to multichannel audio. |
 
 ![The appliance's screen, COMPACT mode](docs/screens/panel-compact.png)
